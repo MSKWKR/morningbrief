@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	userAgent    = "morningbrief/0.1 (personal news digest)"
+	userAgent    = "moku/0.1 (personal news digest)"
 	maxBodyBytes = 5 << 20
 	maxRedirects = 5
 )

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="moku">
+  <!-- Full-bleed morning celadon ground (clips cleanly to iOS/Android squircle) -->
+  <rect width="512" height="512" fill="#cfe3dc"/>
+
+  <!-- Warm rising morning sun peeking behind the folded paper -->
+  <circle cx="348" cy="146" r="68" fill="#f4a236"/>
+  <!-- Soft morning cloud overlapping lower-right of sun -->
+  <path d="M326 198h82a24 24 0 000-48h-8a32 32 0 00-60-8 24 24 0 00-14 56z" fill="#fffaf0"/>
+
+  <!-- Folded back page of the morning paper -->
+  <rect x="136" y="136" width="244" height="284" rx="28" fill="#dce8e3" stroke="#1f4238" stroke-width="16"/>
+
+  <!-- Front folded broadsheet page -->
+  <rect x="96" y="168" width="248" height="252" rx="28" fill="#fffaf0" stroke="#1f4238" stroke-width="16"/>
+
+  <!-- Masthead bar inside paper -->
+  <rect x="132" y="206" width="176" height="32" rx="12" fill="#2c5e4f"/>
+
+  <!-- Lead photo block + editorial columns -->
+  <rect x="132" y="260" width="76" height="68" rx="12" fill="#5da08c"/>
+  <rect x="224" y="264" width="84" height="18" rx="9" fill="#1f4238"/>
+  <rect x="224" y="298" width="68" height="18" rx="9" fill="#6f877f"/>
+
+  <!-- Bottom text rules -->
+  <rect x="132" y="348" width="176" height="18" rx="9" fill="#1f4238"/>
+  <rect x="132" y="380" width="128" height="16" rx="8" fill="#6f877f"/>
+
+  <!-- Steaming morning cup tucked in the bottom-right foreground -->
+  <path d="M358 294c0-14 14-14 14-28M392 294c0-14 14-14 14-28" fill="none" stroke="#1f4238" stroke-width="12" stroke-linecap="round"/>
+  <path d="M424 334h16a24 24 0 010 48h-16" fill="none" stroke="#1f4238" stroke-width="16" stroke-linecap="round"/>
+  <path d="M320 318h108v66a48 48 0 01-48 48h-12a48 48 0 01-48-48v-66z" fill="#1f4238"/>
+  <rect x="342" y="342" width="64" height="16" rx="8" fill="#f4a236"/>
+</svg>

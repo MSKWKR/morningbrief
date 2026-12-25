@@ -1,30 +1,38 @@
-FROM golang:1.27.3-alpine3.24 AS build
+# syntax=docker/dockerfile:1
+
+FROM node:22-alpine AS web-build
+WORKDIR /web
+COPY web/package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY web/ ./
+RUN npm run build
+
+FROM golang:1.27-alpine AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /app/morningbrief ./cmd/morningbrief
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /app/moku ./cmd/moku
 
 FROM alpine:3.24
-RUN apk add --no-cache ca-certificates tzdata
-
-ARG SUPERCRONIC_VERSION=v0.2.51
-ARG SUPERCRONIC_SHA256=cc232108374e8e2b537045f2d5eaa1229f619db314c3ba6a14d38b35dc0aa123
-ADD https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64 /usr/local/bin/supercronic
-RUN echo "${SUPERCRONIC_SHA256}  /usr/local/bin/supercronic" | sha256sum -c - \
-    && chmod +x /usr/local/bin/supercronic
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
 
 ENV TZ=Asia/Taipei
 WORKDIR /app
-COPY --from=build /app/morningbrief /app/morningbrief
-COPY deploy/crontab /app/crontab
+COPY --from=go-build /app/moku /app/moku
+COPY --from=web-build /web/dist /app/web
 
-# Run as an unprivileged user: the job parses untrusted web pages, so a bug
-# in a parser must not run as root. /app stays root-owned and read-only to
-# this user; only the mounted DATA_DIR needs to be writable (chown it to
-# 10001 on the host). Numeric IDs let runAsNonRoot checks verify it.
+# Run as an unprivileged numeric UID/GID so read-only / non-root enforcement
+# can verify it without /etc/passwd lookups. Only /data needs to be writable
+# (chown 10001:10001 on the host).
 RUN addgroup -S -g 10001 app && adduser -S -D -H -u 10001 -G app app
 USER 10001:10001
 
-ENTRYPOINT ["/usr/local/bin/supercronic", "/app/crontab"]
+EXPOSE 8787
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8787/health || exit 1
+
+ENTRYPOINT ["/app/moku"]
+CMD ["serve"]

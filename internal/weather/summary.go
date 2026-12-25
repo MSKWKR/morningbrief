@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"morningbrief/internal/cwa"
+	"moku/internal/cwa"
 )
 
 // Period is a slice of the day, e.g. 早上 06–12.

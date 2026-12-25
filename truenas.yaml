@@ -1,0 +1,125 @@
+# moku for TrueNAS: paste into Apps > Discover Apps > (three dots) > Install via YAML. App name: moku
+# Replace every FILL_IN placeholder first. Keep the filled-in copy private: it holds your keys.
+#
+# Once, in the TrueNAS shell (replace FILL_IN with your pool name):
+#   mkdir -p /mnt/FILL_IN/apps/moku/db /mnt/FILL_IN/apps/moku/backups
+#   chown 10001:10001 /mnt/FILL_IN/apps/moku/db /mnt/FILL_IN/apps/moku/backups
+#   chmod 700 /mnt/FILL_IN/apps/moku/db /mnt/FILL_IN/apps/moku/backups
+
+services:
+  moku:
+    image: FILL_IN_DOCKERHUB_USER/moku:latest
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    environment:
+      TZ: Asia/Taipei
+      # Central Weather Administration API key (leave "" to disable weather).
+      CWA_API_KEY: "FILL_IN_CWA_API_KEY"
+      # Dedicated Anthropic API key with a small monthly spend limit (leave "" to skip Haiku summaries).
+      ANTHROPIC_API_KEY: "FILL_IN_ANTHROPIC_API_KEY"
+      MOKU_NEWS_MODEL: claude-haiku-4-5-20251001
+      MOKU_HAIKU_DAILY_LIMIT: "200"
+      MOKU_RETENTION_DAYS: "30"
+      MOKU_FETCH_TIME: "06:00"
+      MOKU_PRUNE_TIME: "03:00"
+      MOKU_DB_PATH: /data/moku.db
+      # Firebase Auth & client config.
+      FIREBASE_PROJECT_ID: "FILL_IN_FIREBASE_PROJECT_ID"
+      FIREBASE_API_KEY: "FILL_IN_FIREBASE_API_KEY"
+      FIREBASE_AUTH_DOMAIN: "FILL_IN_FIREBASE_AUTH_DOMAIN"
+      FIREBASE_APP_ID: "FILL_IN_FIREBASE_APP_ID"
+      FIREBASE_MESSAGING_SENDER_ID: "FILL_IN_FIREBASE_MESSAGING_SENDER_ID"
+      # Optional comma-separated family email allowlist.
+      MOKU_ALLOWED_EMAILS: "FILL_IN_ALLOWED_EMAILS"
+      # VAPID keys auto-generate and persist in SQLite on first run.
+      MOKU_VAPID_SUBJECT: mailto:moku@localhost
+    volumes:
+      - type: bind
+        source: /mnt/FILL_IN/apps/moku/db
+        target: /data
+        bind: { create_host_path: false }
+
+  backup:
+    image: FILL_IN_DOCKERHUB_USER/moku:latest
+    command: ["backup", "--loop"]
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 100
+    network_mode: none
+    healthcheck: { disable: true }
+    environment:
+      TZ: Asia/Taipei
+      MOKU_DB_PATH: /data/moku.db
+      MOKU_BACKUP_DIR: /backups
+      MOKU_BACKUP_HOUR: "3"
+      MOKU_BACKUP_KEEP: "14"
+    volumes:
+      # Read-write: reading a WAL database can require writing its -shm file.
+      - type: bind
+        source: /mnt/FILL_IN/apps/moku/db
+        target: /data
+        bind: { create_host_path: false }
+      - type: bind
+        source: /mnt/FILL_IN/apps/moku/backups
+        target: /backups
+        bind: { create_host_path: false }
+
+  tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 200
+    environment:
+      TZ: Asia/Taipei
+      # Not reusable, not ephemeral. Only the first login uses it.
+      TS_AUTHKEY: "FILL_IN_TAILSCALE_AUTHKEY"
+      TS_HOSTNAME: moku
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /serve/tailscale-serve.json
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    configs:
+      - source: tailscale-serve
+        target: /serve/tailscale-serve.json
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9002/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      moku: { condition: service_healthy }
+
+configs:
+  tailscale-serve:
+    # Doubled dollar signs: Tailscale fills this name in, not Docker.
+    content: |
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": { "/": { "Proxy": "http://moku:8787" } }
+          }
+        },
+        "AllowFunnel": { "$${TS_CERT_DOMAIN}:443": false }
+      }
+
+volumes:
+  tailscale-state:

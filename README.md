@@ -1,126 +1,75 @@
-# morningbrief (draft)
+# moku
 
-Every morning: fetch the CWA (中央氣象署) forecast, keep 30 days of history,
-compare today with earlier days, and email a "what to wear" brief via Gmail.
+A calm, multi-user personal morning brief PWA (rebranded from `morningbrief`), designed to run privately on TrueNAS behind Tailscale Serve.
+
+Every morning at **06:00 (Asia/Taipei)**, `moku` gathers CWA (中央氣象署) weather forecasts and vetted English news feeds, uses **Claude Haiku** to summarize (and translate into Taiwan Traditional Chinese for `zh-TW` readers), and delivers native OS-level **Web Push notifications** at each user's chosen morning time (default **07:00**).
+
+## Features
+
+- **Multi-user isolation**: Powered by **Firebase Authentication** (Email/Password + enforced email verification) with an optional `MOKU_ALLOWED_EMAILS` allowlist. Every user has their own isolated language (`English` / `繁體中文`), weather district(s), subscribed topics & display order, brief length (`Compact 3 / Standard 5 / Deep 8`), text size (`標準 / 大 / 特大`), light/dark theme, read state, bookmarks (preserved past 30 days), and push notification time.
+- **CWA weather & clothing advice**: Per-user Taiwan city/district selector (all 22 cities/counties, 368 districts) with 30-day history comparison and localized English / 繁體中文 "what to wear" guidance.
+- **Vetted English-only news catalog**: 8 standard categories (*Taiwan, World, Business & Markets, Tech & AI, Cybersecurity, Science & Health, Sports, Culture & Lifestyle*) backed strictly by open, plain-HTTP, `robots.txt`-compliant outlets (Taipei Times, BBC, The Guardian, MarketWatch, CNBC Tech, Hacker News, Ars Technica, CISA KEV, The Hacker News, Krebs on Security, STAT, BioPharma Dive).
+- **Token-smart Haiku caching & cost guardrail**: Only fetches topics with ≥1 subscriber, only summarizes languages actively used by subscribers of each topic, caches summaries centrally per `(article, language)`, never translates for English users, and enforces `MOKU_HAIKU_DAILY_LIMIT` (default `200`).
+- **Native-feeling PWA notifications**: RFC 8291 / VAPID Web Push (auto-generated and stored in SQLite if not set in `.env`), working on Android and iOS 16.4+ (via Share → Add to Home Screen).
+- **GitHub Pages prototype**: `npm run build:demo` builds the real PWA with an in-browser mock backend (`web/src/demo.ts`), zero real Firebase keys or API secrets, and `<meta name="robots" content="noindex">`.
+
+## Architecture
+
+| Path | Role |
+|---|---|
+| `cmd/moku/` | Single static Go binary (`serve`, `fetch-now`, `backup`) |
+| `internal/cwa`, `weather`, `advice` | CWA 3-day township forecast, 368 Taiwan districts, EN/繁體中文 clothing advice |
+| `internal/catalog`, `feed`, `fetch`, `digest`, `hn`, `sanitize`, `summarize` | Vetted topic catalog, RSS 2.0/1.0-RDF/Atom parser, SSRF + `robots.txt` fetcher, prompt-injection-hardened Claude Haiku client |
+| `internal/db`, `auth`, `push`, `pipeline`, `scheduler`, `server` | Pure-Go SQLite (WAL), Firebase RS256 ID token verifier, VAPID Web Push, 06:00 batch runner, minute-tick scheduler, HTTP API |
+| `web/` | Vite + React + TypeScript PWA (`vite-plugin-pwa` `injectManifest` custom service worker for offline cache + Web Push) |
+| `truenas.yaml`, `compose.yaml`, `Dockerfile` | Hardened non-root (`10001:10001`), read-only container deployment with nightly SQLite backup and Tailscale Serve sidecar |
 
 ## Setup
 
-1. **CWA API key**: register at https://opendata.cwa.gov.tw → 會員 → 取得授權碼.
-2. **Gmail App Password**: Google Account → Security → 2-Step Verification → App passwords.
-3. **Anthropic API key** (for tech news, optional): create a dedicated key in its
-   own workspace at https://console.anthropic.com and set a monthly spend limit there.
-4. Copy `.env.example` to `.env`, fill it in, and `chmod 600 .env`.
+### 1. Firebase Authentication (no Firebase CLI needed)
 
-## Config (env vars)
+1. In [Firebase Console](https://console.firebase.google.com/), create a project and add a **Web App**.
+2. Go to **Authentication → Sign-in method** and enable **Email/Password**.
+3. Go to **Authentication → Settings → Authorized domains** and add your Tailscale hostname (e.g. `moku.<tailnet>.ts.net`).
+4. Copy the public web app fields (`FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_MESSAGING_SENDER_ID`) into your private `.env` or `truenas.yaml`.
 
-| var | default | notes |
-|---|---|---|
-| `CWA_API_KEY` | – | required |
-| `CITY` | `臺北市` | 台/臺 both fine |
-| `DISTRICTS` | `內湖區` | comma list, e.g. `內湖區,大安區`; other city: `新竹市/東區` |
-| `DATA_DIR` | `./data` | one folder per district |
-| `RETENTION_DAYS` | `30` | older files are deleted each run |
-| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | – | required to send |
-| `MAIL_TO` | `GMAIL_USER` | comma list |
-| `ANTHROPIC_API_KEY` | – | optional; only the Miscellaneous (Hacker News) section needs it. Without it that section is skipped with a note (exit 1 after sending) |
-| `NEWS_MODEL` | `claude-haiku-5-5` | model used to summarize each article |
+### 2. TrueNAS Deployment
 
-CWA forecasts go down to district level only, so 葫洲里 → 內湖區.
-
-## Run
+On your TrueNAS host:
 
 ```sh
-go run ./cmd/morningbrief -dry-run                       # print, don't send
-go run ./cmd/morningbrief -dry-run -district 大安區       # one-off district
-go run ./cmd/morningbrief -dry-run -district 內湖區 \
-   -fixture testdata/F-D0047-061-2026-11-04.json -date 2026-11-04   # offline (fake data)
-go run ./cmd/morningbrief -dry-run -no-news              # weather only (no news sections)
-go run ./cmd/morningbrief -dry-run -news-fixture testdata/news-fixture.json   # fake Miscellaneous section; Cybersecurity and Markets are skipped, so no network or API key
+mkdir -p /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
+chown 10001:10001 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
+chmod 700 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
+```
+
+Fill in all `FILL_IN` values in `truenas.yaml` (keep the filled copy private), then install via TrueNAS **Apps → Discover Apps → Install via YAML**.
+
+On each iPhone:
+1. Ensure Tailscale is connected.
+2. Open `https://moku.<tailnet>.ts.net/` in Safari → **Share → Add to Home Screen**.
+3. Open `moku` from the Home Screen icon, sign up, click the verification link in your email, and enable notifications in **Settings**.
+
+## Development
+
+```sh
+# Go backend tests
+go vet ./...
 go test ./...
+
+# Run backend locally
+cp .env.example .env
+go run ./cmd/moku serve -addr :8787
+
+# Frontend tests, production build, and GitHub Pages demo build
+cd web
+npm ci
+npm test
+npm run build
+npm run build:demo
 ```
 
-## News sections
+## CI / CD
 
-After the weather the email has three news sections. Each one fails on its
-own: a section that cannot be built shows a one-line "unavailable" note, the
-rest are unaffected, and the process exits 1 after the mail is sent so cron
-notices. Weather failures still fail fast, before any news work. Items from
-the feeds are never shown twice: the job runs every 24 hours and only items
-from the last 24 hours are used, so nothing needs to be stored to track it.
-
-**Cybersecurity**
-- New vulnerabilities CISA added to its Known Exploited Vulnerabilities list
-  that day (those with known ransomware use first), each linked to NVD.
-- Recent headlines from The Hacker News and Krebs on Security.
-
-**Markets** (the news behind VOO, CIBR and XBI)
-- Recent headlines from MarketWatch, CNBC Tech, STAT and BioPharma Dive.
-
-These two sections use no language model. A feed item is its headline plus the
-feed's own short excerpt, so paywalled or bot-blocking article pages are never
-fetched. The feed list and per-feed limits are at the top of
-`cmd/morningbrief/sections.go`.
-
-**Miscellaneous** (Hacker News, summarized with Claude)
-
-Up to 5 Hacker News stories, each
-summarized in 1-2 factual sentences (no commentary). Stories are chosen from the top 60: the
-best-scoring ones submitted in the last 24 hours that do not look like a
-resubmitted old article (a "(2013)" tag in the title, or an old date in the
-URL). There is no minimum score, so a slow day still gives a full section.
-Because the job runs every 24 hours, a story is never included twice, and
-nothing is stored to track that. Fetched web pages are untrusted, so:
-
-- Everything is fetched sequentially with the User-Agent
-  `morningbrief/0.1 (personal news digest)`, honouring robots.txt (feeds and
-  articles alike). Sources whose robots.txt or bot protection says no are left
-  out rather than worked around.
-- SSRF guard: private, loopback and link-local IPs are blocked at dial time,
-  only ports 80/443 are allowed, and proxies are not used.
-- `internal/sanitize` is the only path from fetched text to the model.
-- The model has no tools and gets one call per article.
-- Links in the email come only from HN data, never from the model.
-- A failing story shows its title and link only; if the whole section fails the
-  email says "Miscellaneous news unavailable today (reason)".
-- Feed text is untrusted too, even though no model reads it: it goes through
-  the same sanitizer, is length-capped, rendered HTML-escaped, and links must be
-  http(s).
-- The whole news step has a 15-minute deadline.
-
-## Deploy on TrueNAS
-
-```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o morningbrief ./cmd/morningbrief
-```
-Copy `morningbrief`, `run.sh` and `.env` to a dataset, `chmod +x` both,
-then add a cron job in TrueNAS (System → Advanced → Cron Jobs), e.g.
-`30 6 * * *` → `/mnt/pool/apps/morningbrief/run.sh`.
-CWA updates the forecast at 05:30, so run after that. TrueNAS cron runs in
-the NAS's own timezone, so check the time if the NAS isn't set to Asia/Taipei.
-
-The Docker image runs as UID/GID `10001`, not root. Make the mounted data
-directory writable by that user, e.g.
-`chown -R 10001:10001 /mnt/pool/apps/morningbrief/data`.
-
-## Storage layout
-
-```
-data/臺北市內湖區/days/2026-11-04.json   summary (what comparisons use)
-data/臺北市內湖區/raw/2026-11-04.json    raw CWA response
-```
-
-## Layout / next steps
-
-- `internal/cwa` API client + city→dataset map
-- `internal/weather` raw forecast → DaySummary
-- `internal/store` per-day JSON + retention
-- `internal/advice` clothing rules + comparison
-- `internal/report` email sections (weather, news, themed sections)
-- `internal/mailer` Gmail SMTP
-- `internal/hn` Hacker News top-stories client
-- `internal/fetch` SSRF-hardened fetcher for article text, feeds and JSON
-- `internal/sanitize` cleans fetched text before it reaches the model
-- `internal/summarize` Claude API client, one call per article
-- `internal/news` pipeline tying the above together (+ fixture loader)
-- `internal/feed` RSS/Atom parser
-- `internal/digest` feed headlines and the CISA KEV list, sanitized
+- **GitHub Pages (`.github/workflows/pages.yml`)**: Automatically builds `web/dist-demo` (mock data only, zero secrets) and deploys to GitHub Pages on pushes to `main`.
+- **Docker Hub (`.github/workflows/docker-publish.yml`)**: Runs Go + frontend tests, builds the multi-stage container, runs Trivy (failing on `HIGH`/`CRITICAL` CVEs), and pushes `<DOCKERHUB_USERNAME>/moku:latest` and `sha-<commit>`.

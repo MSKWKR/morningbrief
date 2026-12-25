@@ -1,10 +1,5 @@
-// Package digest turns RSS/Atom feeds and CISA's Known Exploited
-// Vulnerabilities (KEV) catalogue into the items shown in the email.
-//
-// Nothing here goes to a language model. Feed and catalogue text is still
-// untrusted, because it ends up in an inbox, so every string passes through
-// internal/sanitize, is length-capped, and links are validated as http(s).
-// The KEV link is built from a validated CVE ID rather than taken from data.
+// Package digest turns RSS/Atom/RDF feeds and CISA's Known Exploited
+// Vulnerabilities (KEV) catalogue into sanitized, link-validated items.
 package digest
 
 import (
@@ -18,10 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"morningbrief/internal/feed"
-	"morningbrief/internal/fetch"
-	"morningbrief/internal/report"
-	"morningbrief/internal/sanitize"
+	"moku/internal/feed"
+	"moku/internal/fetch"
+	"moku/internal/sanitize"
 )
 
 // DocFetcher is what *fetch.Fetcher provides.
@@ -29,11 +23,41 @@ type DocFetcher interface {
 	Doc(ctx context.Context, url string, kind fetch.DocKind) ([]byte, error)
 }
 
+// Headline is one sanitized feed entry.
+type Headline struct {
+	Title     string    `json:"title"`
+	URL       string    `json:"url"`
+	Source    string    `json:"source"`
+	Summary   string    `json:"summary,omitempty"`
+	Published time.Time `json:"published,omitempty"`
+}
+
+// KEVEntry is one vulnerability from CISA's KEV catalogue.
+type KEVEntry struct {
+	CVE         string `json:"cve"`
+	URL         string `json:"url"`
+	Vendor      string `json:"vendor"`
+	Product     string `json:"product"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	DateAdded   string `json:"date_added"`
+	Ransomware  bool   `json:"ransomware"`
+}
+
+// KEVBlock is CISA's daily additions plus an optional status note.
+type KEVBlock struct {
+	Entries []KEVEntry `json:"entries"`
+	Note    string     `json:"note,omitempty"`
+}
+
 // Source is one feed and how many of its items to show.
+// If URLContains is non-empty, only items whose link contains at least one of
+// those substrings are kept (used to split multi-section feeds like Taipei Times).
 type Source struct {
-	Name string
-	URL  string
-	Max  int
+	Name        string
+	URL         string
+	Max         int
+	URLContains []string
 }
 
 // Options controls Headlines.
@@ -60,10 +84,8 @@ var boilerplate = regexp.MustCompile(`(?i)\s*The post .{0,300}? appeared first o
 
 // Headlines fetches every source and returns recent items, source by source
 // (each source newest first, at most its Max). A failing source is logged and
-// skipped; it is an error only if every source failed. Items published more
-// than MaxAge ago, undated items, and duplicate links are dropped. With a
-// daily job and a 24h MaxAge an item cannot appear on two days.
-func Headlines(ctx context.Context, f DocFetcher, srcs []Source, o Options) ([]report.Headline, error) {
+// skipped; it is an error only if every source failed.
+func Headlines(ctx context.Context, f DocFetcher, srcs []Source, o Options) ([]Headline, error) {
 	logf := o.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -73,7 +95,7 @@ func Headlines(ctx context.Context, f DocFetcher, srcs []Source, o Options) ([]r
 		now = time.Now()
 	}
 
-	var out []report.Headline
+	var out []Headline
 	seen := map[string]bool{}
 	ok := 0
 	for i, src := range srcs {
@@ -108,17 +130,21 @@ func Headlines(ctx context.Context, f DocFetcher, srcs []Source, o Options) ([]r
 				continue
 			}
 			link, valid := validLink(e.Link)
+			if !valid || !matchesFilter(link, src.URLContains) {
+				continue
+			}
 			title := sanitize.OneLine(e.Title, maxTitleRunes)
-			if !valid || title == "" || seen[link] {
+			if title == "" || seen[link] {
 				continue
 			}
 			seen[link] = true
 			taken++
-			out = append(out, report.Headline{
-				Title:   title,
-				URL:     link,
-				Source:  src.Name,
-				Summary: summaryText(e.Summary),
+			out = append(out, Headline{
+				Title:     title,
+				URL:       link,
+				Source:    src.Name,
+				Summary:   summaryText(e.Summary),
+				Published: e.Published,
 			})
 		}
 	}
@@ -126,6 +152,18 @@ func Headlines(ctx context.Context, f DocFetcher, srcs []Source, o Options) ([]r
 		return nil, &UnavailableError{Reason: fmt.Sprintf("none of %d feeds could be read", len(srcs))}
 	}
 	return out, nil
+}
+
+func matchesFilter(link string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	for _, sub := range filters {
+		if strings.Contains(link, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // summaryText turns a feed description (often HTML) into one short plain line.
@@ -199,25 +237,22 @@ type kevCatalog struct {
 	} `json:"vulnerabilities"`
 }
 
-// KEV returns the vulnerabilities CISA added on the current UTC date. CISA
-// publishes during the US day, and the job runs after that, so each entry is
-// shown exactly once. If nothing was added, the block carries a note naming
-// the most recent entry. Entries with known ransomware use come first.
-func KEV(ctx context.Context, f DocFetcher, now time.Time) (report.KEVBlock, error) {
+// KEV returns the vulnerabilities CISA added on the current UTC date.
+func KEV(ctx context.Context, f DocFetcher, now time.Time) (KEVBlock, error) {
 	data, err := f.Doc(ctx, KEVURL, fetch.JSON)
 	if err != nil {
-		return report.KEVBlock{}, &UnavailableError{Reason: reason(err)}
+		return KEVBlock{}, &UnavailableError{Reason: reason(err)}
 	}
 	var cat kevCatalog
 	if err := json.Unmarshal(data, &cat); err != nil || len(cat.Vulnerabilities) == 0 {
-		return report.KEVBlock{}, &UnavailableError{Reason: "unreadable catalogue"}
+		return KEVBlock{}, &UnavailableError{Reason: "unreadable catalogue"}
 	}
 	if now.IsZero() {
 		now = time.Now()
 	}
 	today := now.UTC().Format("2006-01-02")
 
-	var entries []report.KEVEntry
+	var entries []KEVEntry
 	latestDate, latestCVE := "", ""
 	for _, v := range cat.Vulnerabilities {
 		if !cveRe.MatchString(v.CVEID) {
@@ -232,7 +267,7 @@ func KEV(ctx context.Context, f DocFetcher, now time.Time) (report.KEVBlock, err
 		if v.DateAdded != today {
 			continue
 		}
-		entries = append(entries, report.KEVEntry{
+		entries = append(entries, KEVEntry{
 			CVE:         v.CVEID,
 			URL:         "https://nvd.nist.gov/vuln/detail/" + v.CVEID,
 			Vendor:      sanitize.OneLine(v.VendorProject, 80),
@@ -252,7 +287,7 @@ func KEV(ctx context.Context, f DocFetcher, now time.Time) (report.KEVBlock, err
 	if len(entries) > maxKEVEntries {
 		entries = entries[:maxKEVEntries]
 	}
-	block := report.KEVBlock{Entries: entries}
+	block := KEVBlock{Entries: entries}
 	if len(entries) == 0 {
 		block.Note = "No new entries added today"
 		if latestCVE != "" {
