@@ -6,7 +6,7 @@ Every morning at **06:00 (Asia/Taipei)**, `moku` gathers CWA (中央氣象署) w
 
 ## Features
 
-- **Multi-user isolation**: Powered by **Firebase Authentication** (Email/Password + enforced email verification) with a fail-closed `MOKU_ALLOWED_EMAILS` allowlist (overrideable with `MOKU_ALLOW_OPEN_SIGNUP=true`). Every user has their own isolated language (`English` / `繁體中文`), weather district(s), subscribed topics & display order, brief length (`Compact 3 / Standard 5 / Deep 8`), text size (`標準 / 大 / 特大`), light/dark theme, read state, bookmarks (preserved past 30 days), and push notification time.
+- **Multi-user isolation**: Firebase Authentication uses email and password with enforced email verification. The server requires `MOKU_ALLOWED_EMAILS` by default. Set `MOKU_ALLOW_OPEN_SIGNUP=true` with an empty allowlist to accept every email-verified account in the Firebase project. Every user has their own isolated language (`English` / `繁體中文`), weather district(s), subscribed topics & display order, brief length (`Compact 3 / Standard 5 / Deep 8`), text size (`標準 / 大 / 特大`), light/dark theme, read state, bookmarks (preserved past 30 days), and push notification time.
 - **CWA weather & clothing advice**: Per-user Taiwan city/district selector (all 22 cities/counties, 368 districts) with 30-day history comparison and localized English / 繁體中文 "what to wear" guidance.
 - **Vetted English-only news catalog**: 8 standard categories (*Taiwan, World, Business & Markets, Tech & AI, Cybersecurity, Science & Health, Sports, Culture & Lifestyle*) backed strictly by open, plain-HTTP, `robots.txt`-compliant outlets (Taipei Times, BBC, The Guardian, MarketWatch, CNBC Tech, Hacker News, Ars Technica, CISA KEV, The Hacker News, Krebs on Security, STAT, BioPharma Dive).
 - **Token-smart Haiku caching & cost guardrail**: Only fetches topics with ≥1 subscriber, only summarizes languages actively used by subscribers of each topic, caches summaries centrally per `(article, language)`, never translates for English users, and enforces `MOKU_HAIKU_DAILY_LIMIT` (default `200`).
@@ -44,6 +44,8 @@ chmod 700 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
 ```
 
 Copy `truenas.yaml.example` to `truenas.yaml` (gitignored). Use the full image reference from the successful publish run’s **TrueNAS image** summary and fill in the remaining placeholders. Install via TrueNAS **Apps → Discover Apps → Install via YAML**. For upgrades, set both the `moku` and `backup` services to the same new image reference. The example uses a YAML alias to keep them in sync.
+
+The TrueNAS example uses private Tailscale Serve, keeps Funnel disabled, and publishes no Moku port on the host. Its `MOKU_ALLOW_OPEN_SIGNUP: "true"` lets anyone who can reach the app sign in with an email-verified account in your Firebase project. For an existing private deployment, add that setting and remove `MOKU_ALLOWED_EMAILS` from the `moku` service environment. A populated allowlist still restricts access to the listed emails.
 
 Moku writes new SQLite backups with owner-only file permissions. Backups include the VAPID signing key if Moku generated and stored it in the database. Encrypt copies before moving them off the pool. For a new installation, set `MOKU_VAPID_PUBLIC_KEY` and `MOKU_VAPID_PRIVATE_KEY` together to supply the signing key outside SQLite. Existing databases and backups can still contain an earlier stored key. Changing the key pair requires browsers to subscribe again.
 
