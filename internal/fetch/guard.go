@@ -67,6 +67,17 @@ func defaultDialPolicy(ap netip.AddrPort) error {
 	return nil
 }
 
+// HTTPSDialPolicy allows only public addresses on port 443.
+func HTTPSDialPolicy(ap netip.AddrPort) error {
+	if !IsPublic(ap.Addr()) {
+		return fmt.Errorf("%w: %s", ErrBlockedAddress, ap.Addr())
+	}
+	if p := ap.Port(); p != 443 {
+		return fmt.Errorf("%w: port %d", ErrBlockedAddress, p)
+	}
+	return nil
+}
+
 // controlFunc adapts a policy to net.Dialer.Control. Control runs after DNS
 // resolution with the literal IP:port about to be connected, for every dial
 // (each redirect hop, each happy-eyeballs candidate), so DNS rebinding and
@@ -87,6 +98,7 @@ func controlFunc(policy func(netip.AddrPort) error) func(network, address string
 	}
 }
 
-func newDialer(policy func(netip.AddrPort) error) *net.Dialer {
+// NewDialer constructs a net.Dialer enforcing policy after DNS resolution.
+func NewDialer(policy func(netip.AddrPort) error) *net.Dialer {
 	return &net.Dialer{Timeout: 10 * time.Second, Control: controlFunc(policy)}
 }

@@ -4,22 +4,117 @@ package push
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+
+	"moku/internal/fetch"
 )
 
-const defaultVAPIDSubject = "https://github.com/MSKWKR/morningbrief"
+const (
+	defaultVAPIDSubject = "https://github.com/MSKWKR/morningbrief"
+	MaxEndpointLength   = 2048
+)
 
-// ErrSubscriptionGone indicates the push service returned 404 or 410,
-// meaning the subscription is expired and should be removed from storage.
-var ErrSubscriptionGone = errors.New("push: subscription gone")
+var (
+	// ErrSubscriptionGone indicates the push service returned 404 or 410,
+	// meaning the subscription is expired and should be removed from storage.
+	ErrSubscriptionGone = errors.New("push: subscription gone")
+	// ErrInvalidEndpoint indicates the push endpoint URL is not an allowed HTTPS push service.
+	ErrInvalidEndpoint = errors.New("push: invalid endpoint")
+	// ErrInvalidKeys indicates the push subscription encryption keys are malformed.
+	ErrInvalidKeys = errors.New("push: invalid subscription keys")
+)
+
+var allowedPushHosts = map[string]bool{
+	"fcm.googleapis.com":                 true,
+	"android.googleapis.com":             true,
+	"updates.push.services.mozilla.com":  true,
+}
+
+var allowedPushHostSuffixes = []string{
+	".push.apple.com",
+	".push.services.mozilla.com",
+	".notify.windows.com",
+}
+
+// ValidateEndpoint checks that raw is a safe HTTPS URL pointing to a recognized
+// Web Push service provider on port 443 without userinfo.
+func ValidateEndpoint(raw string) error {
+	if raw == "" || len(raw) > MaxEndpointLength {
+		return fmt.Errorf("%w: length out of bounds", ErrInvalidEndpoint)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: unparsable URL", ErrInvalidEndpoint)
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("%w: scheme must be https", ErrInvalidEndpoint)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: userinfo not allowed", ErrInvalidEndpoint)
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return fmt.Errorf("%w: non-443 port not allowed", ErrInvalidEndpoint)
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return fmt.Errorf("%w: empty hostname", ErrInvalidEndpoint)
+	}
+	if !isAllowedPushHost(host) {
+		return fmt.Errorf("%w: host %q is not an allowed push service", ErrInvalidEndpoint, host)
+	}
+	return nil
+}
+
+func isAllowedPushHost(host string) bool {
+	if allowedPushHosts[host] {
+		return true
+	}
+	for _, sfx := range allowedPushHostSuffixes {
+		if strings.HasSuffix(host, sfx) && len(host) > len(sfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateKeys checks that p256dh is a valid uncompressed NIST P-256 public key
+// (65 bytes, base64url) and auth is a 16-byte RFC 8291 authentication secret.
+func ValidateKeys(p256dh, auth string) error {
+	if len(p256dh) > 256 || len(auth) > 128 {
+		return fmt.Errorf("%w: key too long", ErrInvalidKeys)
+	}
+	pubBytes, err := decodeBase64URL(p256dh)
+	if err != nil || len(pubBytes) != 65 {
+		return fmt.Errorf("%w: p256dh must be a 65-byte base64url P-256 public key", ErrInvalidKeys)
+	}
+	if _, err := ecdh.P256().NewPublicKey(pubBytes); err != nil {
+		return fmt.Errorf("%w: invalid P-256 public key", ErrInvalidKeys)
+	}
+	authBytes, err := decodeBase64URL(auth)
+	if err != nil || len(authBytes) != 16 {
+		return fmt.Errorf("%w: auth must be a 16-byte base64url secret", ErrInvalidKeys)
+	}
+	return nil
+}
+
+func decodeBase64URL(s string) ([]byte, error) {
+	s = strings.TrimRight(strings.TrimSpace(s), "=")
+	if s == "" {
+		return nil, errors.New("empty")
+	}
+	return base64.RawURLEncoding.DecodeString(s)
+}
 
 // Keys holds a VAPID keypair and subject (mailto: or https:// URL).
 type Keys struct {
@@ -79,15 +174,32 @@ type Payload struct {
 
 // Sender delivers Web Push messages using VAPID.
 type Sender struct {
-	keys   Keys
-	client *http.Client
+	keys             Keys
+	client           *http.Client
+	allowAnyEndpoint bool // tests only
 }
 
-// NewSender creates a Sender with the given VAPID keys.
+// NewSender creates a Sender with the given VAPID keys and an SSRF-hardened
+// HTTP client (post-DNS public IP & port-443 guard, no proxy, no redirects).
 func NewSender(keys Keys) *Sender {
+	tr := &http.Transport{
+		Proxy:                  nil,
+		DialContext:            fetch.NewDialer(fetch.HTTPSDialPolicy).DialContext,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+		MaxIdleConns:           10,
+		IdleConnTimeout:        30 * time.Second,
+	}
 	return &Sender{
-		keys:   keys,
-		client: &http.Client{Timeout: 15 * time.Second},
+		keys: keys,
+		client: &http.Client{
+			Transport: tr,
+			Timeout:   15 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -95,9 +207,14 @@ func NewSender(keys Keys) *Sender {
 func (s *Sender) PublicKey() string { return s.keys.PublicKey }
 
 // Send delivers payload to sub. Returns ErrSubscriptionGone on 404/410.
-func (s *Sender) Send(_ context.Context, sub Subscription, payload Payload) error {
+func (s *Sender) Send(ctx context.Context, sub Subscription, payload Payload) error {
 	if s.keys.PublicKey == "" || s.keys.PrivateKey == "" {
 		return errors.New("push: VAPID keys not configured")
+	}
+	if !s.allowAnyEndpoint {
+		if err := ValidateEndpoint(sub.Endpoint); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -110,7 +227,7 @@ func (s *Sender) Send(_ context.Context, sub Subscription, payload Payload) erro
 			Auth:   sub.Auth,
 		},
 	}
-	resp, err := webpush.SendNotification(data, wpSub, &webpush.Options{
+	resp, err := webpush.SendNotificationWithContext(ctx, data, wpSub, &webpush.Options{
 		Subscriber:      normalizeSubscriber(s.keys.Subject),
 		VAPIDPublicKey:  s.keys.PublicKey,
 		VAPIDPrivateKey: s.keys.PrivateKey,

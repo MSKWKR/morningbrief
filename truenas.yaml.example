@@ -12,7 +12,8 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
@@ -35,7 +36,7 @@ services:
       FIREBASE_AUTH_DOMAIN: "FILL_IN_FIREBASE_AUTH_DOMAIN"
       FIREBASE_APP_ID: "FILL_IN_FIREBASE_APP_ID"
       FIREBASE_MESSAGING_SENDER_ID: "FILL_IN_FIREBASE_MESSAGING_SENDER_ID"
-      # Optional comma-separated family email allowlist.
+      # Required comma-separated family email allowlist (fails closed if empty unless MOKU_ALLOW_OPEN_SIGNUP=true).
       MOKU_ALLOWED_EMAILS: "FILL_IN_ALLOWED_EMAILS"
       # VAPID keys auto-generate and persist in SQLite on first run.
       MOKU_VAPID_SUBJECT: https://github.com/MSKWKR/morningbrief
@@ -51,7 +52,8 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m

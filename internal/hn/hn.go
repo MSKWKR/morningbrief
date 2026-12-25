@@ -26,6 +26,8 @@ const (
 	defaultBaseURL = "https://hacker-news.firebaseio.com/v0"
 	// maxBody bounds every API response; real payloads are a few KiB.
 	maxBody = 1 << 20
+	// maxURLBytes bounds external story URL lengths.
+	maxURLBytes = 2000
 )
 
 // ErrTooLarge is returned when a response exceeds the 1 MiB cap.
@@ -150,6 +152,9 @@ func Qualifies(it Item) bool {
 	}
 	if it.URL == "" {
 		return strings.TrimSpace(it.Text) != "" // text post
+	}
+	if len(it.URL) > maxURLBytes {
+		return false
 	}
 	u, err := url.Parse(it.URL)
 	if err != nil {

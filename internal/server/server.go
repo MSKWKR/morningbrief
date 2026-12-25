@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"moku/internal/advice"
@@ -46,11 +46,31 @@ type Config struct {
 	Logf           func(string, ...any)
 }
 
+const (
+	maxJSONBodyBytes   = 64 * 1024
+	maxPushSubsPerUser = 10
+	maxUserAgentLen    = 256
+	pushTestCooldown   = 15 * time.Second
+
+	cspHeader = "default-src 'self'; " +
+		"connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; " +
+		"img-src 'self' data: blob:; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"object-src 'none'; " +
+		"base-uri 'none'; " +
+		"form-action 'none'; " +
+		"frame-ancestors 'none'"
+)
+
 // Server serves moku's REST API and PWA assets.
 type Server struct {
 	cfg Config
 	mux *http.ServeMux
 	tz  *time.Location
+
+	pushTestMu   sync.Mutex
+	pushTestLast map[string]time.Time
+	nowFunc      func() time.Time
 }
 
 // New constructs a Server with all routes registered.
@@ -62,7 +82,13 @@ func New(cfg Config) *Server {
 	if err != nil {
 		tz = time.FixedZone("CST", 8*3600)
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), tz: tz}
+	s := &Server{
+		cfg:          cfg,
+		mux:          http.NewServeMux(),
+		tz:           tz,
+		pushTestLast: map[string]time.Time{},
+		nowFunc:      time.Now,
+	}
 	s.routes()
 	return s
 }
@@ -72,6 +98,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", cspHeader)
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -101,10 +132,14 @@ type ctxKey struct{}
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Vary", "Authorization")
+
 		// Same-origin check on state-changing requests (matches shoku's CSRF guard).
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if origin := r.Header.Get("Origin"); origin != "" {
-				if u, err := url.Parse(origin); err != nil || !strings.EqualFold(u.Host, r.Host) {
+				u, err := url.Parse(origin)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
 					writeErr(w, http.StatusForbidden, "cross_origin_forbidden", "cross-origin request rejected")
 					return
 				}
@@ -176,7 +211,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var upd db.SettingsUpdate
-	if err := decodeJSON(r, &upd); err != nil {
+	if err := decodeJSON(w, r, &upd); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_json", "invalid request body")
 		return
 	}
@@ -425,16 +460,40 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 	var req pushSubRequest
 	// Browsers serialize PushSubscription.toJSON() with extra standard fields
 	// such as expirationTime, so decode leniently and validate required fields.
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || req.Endpoint == "" || req.Keys.P256dh == "" || req.Keys.Auth == "" {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" || req.Keys.P256dh == "" || req.Keys.Auth == "" {
 		writeErr(w, http.StatusBadRequest, "invalid_subscription", "valid push subscription required")
 		return
 	}
-	u, err := url.Parse(req.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		writeErr(w, http.StatusBadRequest, "invalid_endpoint", "push endpoint must be https")
+	if err := push.ValidateEndpoint(req.Endpoint); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_endpoint", "push endpoint must be a recognized HTTPS push service")
 		return
 	}
-	if err := s.cfg.Store.UpsertPushSubscription(r.Context(), id.UID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth, r.UserAgent()); err != nil {
+	if err := push.ValidateKeys(req.Keys.P256dh, req.Keys.Auth); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_keys", "invalid push subscription encryption keys")
+		return
+	}
+	subs, err := s.cfg.Store.ListPushSubscriptions(r.Context(), id.UID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", "could not check subscriptions")
+		return
+	}
+	isExisting := false
+	for _, sub := range subs {
+		if sub.Endpoint == req.Endpoint {
+			isExisting = true
+			break
+		}
+	}
+	if !isExisting && len(subs) >= maxPushSubsPerUser {
+		writeErr(w, http.StatusBadRequest, "too_many_devices", "maximum number of push devices reached")
+		return
+	}
+	ua := r.UserAgent()
+	if len(ua) > maxUserAgentLen {
+		ua = ua[:maxUserAgentLen]
+	}
+	if err := s.cfg.Store.UpsertPushSubscription(r.Context(), id.UID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth, ua); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "could not save subscription")
 		return
 	}
@@ -450,7 +509,7 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Endpoint string `json:"endpoint"`
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Endpoint == "" {
+	if err := decodeJSON(w, r, &req); err != nil || req.Endpoint == "" {
 		writeErr(w, http.StatusBadRequest, "invalid_endpoint", "endpoint required")
 		return
 	}
@@ -464,12 +523,34 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"subscribed": false})
 }
 
+func (s *Server) allowPushTest(uid string) bool {
+	now := s.nowFunc()
+	s.pushTestMu.Lock()
+	defer s.pushTestMu.Unlock()
+	if last, ok := s.pushTestLast[uid]; ok && now.Sub(last) < pushTestCooldown {
+		return false
+	}
+	if len(s.pushTestLast) >= 1000 {
+		for k, t := range s.pushTestLast {
+			if now.Sub(t) >= pushTestCooldown {
+				delete(s.pushTestLast, k)
+			}
+		}
+	}
+	s.pushTestLast[uid] = now
+	return true
+}
+
 func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Push == nil {
 		writeErr(w, http.StatusServiceUnavailable, "push_unavailable", "push sender not configured")
 		return
 	}
 	id := identityFrom(r)
+	if !s.allowPushTest(id.UID) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "please wait before sending another test notification")
+		return
+	}
 	u, err := s.cfg.Store.EnsureUser(r.Context(), id.UID, id.Email, id.Name)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "could not load profile")
@@ -534,14 +615,22 @@ func (s *Server) spaHandler(staticFS fs.FS) http.Handler {
 			clean = "index.html"
 		}
 		if f, err := staticFS.Open(clean); err == nil {
+			info, statErr := f.Stat()
 			_ = f.Close()
-			if clean == "sw.js" || clean == "manifest.webmanifest" || clean == "index.html" {
-				w.Header().Set("Cache-Control", "no-cache")
-			} else if strings.HasPrefix(clean, "assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if statErr == nil && !info.IsDir() {
+				if clean == "sw.js" || clean == "manifest.webmanifest" || clean == "index.html" {
+					w.Header().Set("Cache-Control", "no-cache")
+				} else if strings.HasPrefix(clean, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
 			}
-			fileServer.ServeHTTP(w, r)
-			return
+			// Never expose directory listings (e.g., /assets/).
+			if strings.HasPrefix(clean, "assets") {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		// SPA fallback to index.html for client-side routes (never for /api/*).
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -559,8 +648,9 @@ func (s *Server) spaHandler(staticFS fs.FS) http.Handler {
 	})
 }
 
-func decodeJSON(r *http.Request, dst any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 64*1024))
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	return dec.Decode(dst)
 }

@@ -174,8 +174,16 @@ func runServe(ctx context.Context, args []string) error {
 			allowed = append(allowed, e)
 		}
 	}
+	openSignup := strings.EqualFold(env("MOKU_ALLOW_OPEN_SIGNUP", ""), "true")
+	if len(allowed) == 0 {
+		if openSignup {
+			log.Printf("moku: WARNING MOKU_ALLOW_OPEN_SIGNUP=true with empty MOKU_ALLOWED_EMAILS — any email-verified Firebase user can sign in")
+		} else {
+			log.Printf("moku: MOKU_ALLOWED_EMAILS is empty — failing closed (set MOKU_ALLOWED_EMAILS or MOKU_ALLOW_OPEN_SIGNUP=true)")
+		}
+	}
 	projectID := env("FIREBASE_PROJECT_ID", "")
-	verifier := auth.NewFirebaseVerifier(projectID, allowed)
+	verifier := auth.NewFirebaseVerifier(projectID, allowed, auth.WithOpenSignup(openSignup))
 
 	var staticFS fs.FS
 	if info, err := os.Stat(*staticDir); err == nil && info.IsDir() {

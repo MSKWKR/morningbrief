@@ -6,14 +6,22 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/temoto/robotstxt"
 )
 
 const (
-	robotsAgent    = "morningbrief"
-	maxRobotsBytes = 512 << 10
+	robotsAgent      = "morningbrief"
+	maxRobotsBytes   = 512 << 10
+	robotsCacheTTL   = 12 * time.Hour
+	maxRobotsEntries = 256
 )
+
+type robotsEntry struct {
+	data      *robotstxt.RobotsData
+	fetchedAt time.Time
+}
 
 // ErrDisallowedByRobots is returned when robots.txt forbids fetching the URL.
 var ErrDisallowedByRobots = errors.New("fetch: disallowed by robots.txt")
@@ -25,26 +33,49 @@ var ErrDisallowedByRobots = errors.New("fetch: disallowed by robots.txt")
 // SSRF attempts are reported accurately (the article is still not requested).
 func (f *Fetcher) allowed(ctx context.Context, u *url.URL) (bool, error) {
 	key := u.Scheme + "://" + u.Host
+	now := f.now()
 	f.mu.Lock()
-	rd, ok := f.robots[key]
+	entry, ok := f.robots[key]
+	if ok && now.Sub(entry.fetchedAt) >= robotsCacheTTL {
+		delete(f.robots, key)
+		ok = false
+	}
 	f.mu.Unlock()
 	if !ok {
-		var err error
-		rd, err = f.fetchRobots(ctx, key)
+		rd, err := f.fetchRobots(ctx, key)
 		if err != nil {
 			return false, err // blocked address: not cached
 		}
 		if ctx.Err() != nil {
 			return false, nil // do not cache a result caused by cancellation
 		}
+		entry = robotsEntry{data: rd, fetchedAt: f.now()}
 		f.mu.Lock()
-		f.robots[key] = rd
+		if len(f.robots) >= maxRobotsEntries {
+			// Evict expired entries first; if still at capacity, evict the oldest entry.
+			oldestKey := ""
+			var oldestTime time.Time
+			for k, v := range f.robots {
+				if entry.fetchedAt.Sub(v.fetchedAt) >= robotsCacheTTL {
+					delete(f.robots, k)
+					continue
+				}
+				if oldestKey == "" || v.fetchedAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.fetchedAt
+				}
+			}
+			if len(f.robots) >= maxRobotsEntries && oldestKey != "" {
+				delete(f.robots, oldestKey)
+			}
+		}
+		f.robots[key] = entry
 		f.mu.Unlock()
 	}
-	if rd == nil {
+	if entry.data == nil {
 		return false, nil
 	}
-	return rd.TestAgent(u.RequestURI(), robotsAgent), nil
+	return entry.data.TestAgent(u.RequestURI(), robotsAgent), nil
 }
 
 func (f *Fetcher) fetchRobots(ctx context.Context, origin string) (*robotstxt.RobotsData, error) {

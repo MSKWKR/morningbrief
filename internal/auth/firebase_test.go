@@ -12,6 +12,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +65,7 @@ func TestFirebaseVerifierValidAndEnforcement(t *testing.T) {
 			Email:         "Alice@Example.com",
 			EmailVerified: true,
 			Name:          "Alice",
+			AuthTime:      now.Add(-10 * time.Minute).Unix(),
 			RegisteredClaims: jwt.RegisteredClaims{
 				Issuer:    "https://securetoken.google.com/moku-prod",
 				Audience:  jwt.ClaimStrings{"moku-prod"},
@@ -115,11 +118,101 @@ func TestFirebaseVerifierValidAndEnforcement(t *testing.T) {
 		t.Fatalf("got %v, want ErrUnauthenticated", err)
 	}
 
-	// Empty allowlist permits any verified email
-	vOpen := NewFirebaseVerifier("moku-prod", nil)
+	// Missing iat rejected
+	cNoIat := baseClaims()
+	cNoIat.IssuedAt = nil
+	if _, err := v.Verify(context.Background(), signToken(t, priv, "kid1", cNoIat)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("missing iat: got %v, want ErrUnauthenticated", err)
+	}
+
+	// Missing or future auth_time rejected
+	cNoAuthTime := baseClaims()
+	cNoAuthTime.AuthTime = 0
+	if _, err := v.Verify(context.Background(), signToken(t, priv, "kid1", cNoAuthTime)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("missing auth_time: got %v, want ErrUnauthenticated", err)
+	}
+	cFutureAuthTime := baseClaims()
+	cFutureAuthTime.AuthTime = now.Add(2 * time.Minute).Unix()
+	if _, err := v.Verify(context.Background(), signToken(t, priv, "kid1", cFutureAuthTime)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("future auth_time: got %v, want ErrUnauthenticated", err)
+	}
+
+	// Empty allowlist fails closed by default
+	vClosed := NewFirebaseVerifier("moku-prod", nil)
+	vClosed.certsURL = srv.URL
+	vClosed.nowFunc = func() time.Time { return now }
+	if _, err := vClosed.Verify(context.Background(), signToken(t, priv, "kid1", cStranger)); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("empty allowlist should fail closed, got %v", err)
+	}
+
+	// Explicit WithOpenSignup(true) permits any verified email when allowlist is empty
+	vOpen := NewFirebaseVerifier("moku-prod", nil, WithOpenSignup(true))
 	vOpen.certsURL = srv.URL
 	vOpen.nowFunc = func() time.Time { return now }
 	if _, err := vOpen.Verify(context.Background(), signToken(t, priv, "kid1", cStranger)); err != nil {
 		t.Fatalf("open verifier should allow verified stranger: %v", err)
+	}
+}
+
+func TestFirebaseVerifierRefreshSingleflightAndCooldown(t *testing.T) {
+	priv, certPEM := makeTestCert(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_ = json.NewEncoder(w).Encode(map[string]string{"kid1": certPEM})
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	v := NewFirebaseVerifier("moku-prod", []string{"alice@example.com"})
+	v.certsURL = srv.URL
+	v.nowFunc = func() time.Time { return now }
+
+	badTok := signToken(t, priv, "unknown-kid", firebaseClaims{
+		Email:         "alice@example.com",
+		EmailVerified: true,
+		AuthTime:      now.Add(-time.Minute).Unix(),
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    "https://securetoken.google.com/moku-prod",
+			Audience:  jwt.ClaimStrings{"moku-prod"},
+			Subject:   "uid-alice",
+			IssuedAt:  jwt.NewNumericDate(now.Add(-time.Minute)),
+			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
+		},
+	})
+
+	// Prime the cache once.
+	_, _ = v.getKeys(context.Background())
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("initial hits = %d, want 1", got)
+	}
+
+	// 10 concurrent requests with unknown kid should trigger at most 1 forced refresh.
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = v.Verify(context.Background(), badTok)
+		}()
+	}
+	wg.Wait()
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("after concurrent unknown-kid burst hits = %d, want 2", got)
+	}
+
+	// Subsequent unknown-kid requests within cooldown should NOT hit the server.
+	_, _ = v.Verify(context.Background(), badTok)
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("within cooldown hits = %d, want 2", got)
+	}
+
+	// After cooldown elapses, a single forced refresh is allowed again.
+	now = now.Add(61 * time.Second)
+	_, _ = v.Verify(context.Background(), badTok)
+	if got := hits.Load(); got != 3 {
+		t.Fatalf("after cooldown hits = %d, want 3", got)
 	}
 }

@@ -20,9 +20,14 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/sync/singleflight"
 )
 
-const firebaseCertsURL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+const (
+	firebaseCertsURL     = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+	defaultForceCooldown = 60 * time.Second
+	authTimeLeeway       = 30 * time.Second
+)
 
 var (
 	ErrUnauthenticated = errors.New("unauthenticated")
@@ -43,23 +48,37 @@ type Verifier interface {
 	Verify(ctx context.Context, rawToken string) (Identity, error)
 }
 
+// FirebaseOption configures a FirebaseVerifier.
+type FirebaseOption func(*FirebaseVerifier)
+
+// WithOpenSignup permits any email-verified user in the Firebase project when
+// allowedEmails is empty. By default, an empty allowlist fails closed.
+func WithOpenSignup(allow bool) FirebaseOption {
+	return func(v *FirebaseVerifier) { v.allowOpenSignup = allow }
+}
+
 // FirebaseVerifier validates Firebase Authentication ID tokens against Google's
 // public X.509 certificates without requiring a service account key.
 type FirebaseVerifier struct {
-	projectID     string
-	certsURL      string
-	httpClient    *http.Client
-	allowedEmails map[string]bool // normalized lowercase; empty means allow all verified emails
+	projectID       string
+	certsURL        string
+	httpClient      *http.Client
+	allowedEmails   map[string]bool // normalized lowercase
+	allowOpenSignup bool
+	forceCooldown   time.Duration
 
-	mu        sync.RWMutex
-	keys      map[string]*rsa.PublicKey
-	expiresAt time.Time
-	nowFunc   func() time.Time
+	mu               sync.RWMutex
+	keys             map[string]*rsa.PublicKey
+	expiresAt        time.Time
+	lastForceRefresh time.Time
+	refreshGroup     singleflight.Group
+	nowFunc          func() time.Time
 }
 
 // NewFirebaseVerifier builds a verifier for a Firebase project.
-// allowedEmails is an optional list of permitted email addresses (case-insensitive).
-func NewFirebaseVerifier(projectID string, allowedEmails []string) *FirebaseVerifier {
+// allowedEmails is the list of permitted email addresses (case-insensitive).
+// When allowedEmails is empty, verification fails closed unless WithOpenSignup(true) is passed.
+func NewFirebaseVerifier(projectID string, allowedEmails []string, opts ...FirebaseOption) *FirebaseVerifier {
 	allow := make(map[string]bool, len(allowedEmails))
 	for _, e := range allowedEmails {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -67,13 +86,18 @@ func NewFirebaseVerifier(projectID string, allowedEmails []string) *FirebaseVeri
 			allow[e] = true
 		}
 	}
-	return &FirebaseVerifier{
+	v := &FirebaseVerifier{
 		projectID:     strings.TrimSpace(projectID),
 		certsURL:      firebaseCertsURL,
 		httpClient:    &http.Client{Timeout: 10 * time.Second},
 		allowedEmails: allow,
+		forceCooldown: defaultForceCooldown,
 		nowFunc:       time.Now,
 	}
+	for _, o := range opts {
+		o(v)
+	}
+	return v
 }
 
 type firebaseClaims struct {
@@ -85,7 +109,7 @@ type firebaseClaims struct {
 }
 
 // Verify validates signature, audience, issuer, timestamps, subject, email_verified,
-// and optional email allowlist.
+// and email allowlist.
 func (v *FirebaseVerifier) Verify(ctx context.Context, rawToken string) (Identity, error) {
 	if v.projectID == "" {
 		return Identity{}, fmt.Errorf("%w: firebase project id not configured", ErrUnauthenticated)
@@ -119,8 +143,8 @@ func (v *FirebaseVerifier) Verify(ctx context.Context, rawToken string) (Identit
 		if pub, ok := keys[kid]; ok {
 			return pub, nil
 		}
-		// Refresh once on unknown kid in case Google rotated keys early.
-		refreshed, rerr := v.refreshKeys(ctx)
+		// Refresh once on unknown kid (subject to singleflight + cooldown) in case Google rotated keys early.
+		refreshed, rerr := v.refreshKeys(ctx, true)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -132,6 +156,13 @@ func (v *FirebaseVerifier) Verify(ctx context.Context, rawToken string) (Identit
 	if err != nil || !token.Valid {
 		return Identity{}, fmt.Errorf("%w: invalid token", ErrUnauthenticated)
 	}
+	if claims.IssuedAt == nil {
+		return Identity{}, fmt.Errorf("%w: missing iat claim", ErrUnauthenticated)
+	}
+	now := v.nowFunc()
+	if claims.AuthTime <= 0 || time.Unix(claims.AuthTime, 0).After(now.Add(authTimeLeeway)) {
+		return Identity{}, fmt.Errorf("%w: invalid auth_time claim", ErrUnauthenticated)
+	}
 	if claims.Subject == "" || len(claims.Subject) > 128 {
 		return Identity{}, fmt.Errorf("%w: invalid subject", ErrUnauthenticated)
 	}
@@ -142,7 +173,11 @@ func (v *FirebaseVerifier) Verify(ctx context.Context, rawToken string) (Identit
 	if email == "" {
 		return Identity{}, ErrEmailUnverified
 	}
-	if len(v.allowedEmails) > 0 && !v.allowedEmails[email] {
+	if len(v.allowedEmails) > 0 {
+		if !v.allowedEmails[email] {
+			return Identity{}, ErrNotAllowed
+		}
+	} else if !v.allowOpenSignup {
 		return Identity{}, ErrNotAllowed
 	}
 
@@ -162,12 +197,48 @@ func (v *FirebaseVerifier) getKeys(ctx context.Context) (map[string]*rsa.PublicK
 		return k, nil
 	}
 	v.mu.RUnlock()
-	return v.refreshKeys(ctx)
+	return v.refreshKeys(ctx, false)
 }
 
 var maxAgeRe = regexp.MustCompile(`max-age=(\d+)`)
 
-func (v *FirebaseVerifier) refreshKeys(ctx context.Context) (map[string]*rsa.PublicKey, error) {
+func (v *FirebaseVerifier) refreshKeys(ctx context.Context, forced bool) (map[string]*rsa.PublicKey, error) {
+	if forced {
+		v.mu.RLock()
+		if len(v.keys) > 0 && !v.lastForceRefresh.IsZero() && v.nowFunc().Sub(v.lastForceRefresh) < v.forceCooldown {
+			k := v.keys
+			v.mu.RUnlock()
+			return k, nil
+		}
+		v.mu.RUnlock()
+	}
+
+	res, err, _ := v.refreshGroup.Do("certs", func() (any, error) {
+		if forced {
+			v.mu.Lock()
+			now := v.nowFunc()
+			if len(v.keys) > 0 && !v.lastForceRefresh.IsZero() && now.Sub(v.lastForceRefresh) < v.forceCooldown {
+				k := v.keys
+				v.mu.Unlock()
+				return k, nil
+			}
+			v.lastForceRefresh = now
+			v.mu.Unlock()
+		}
+
+		// Use a detached bounded context inside singleflight so one cancelled caller
+		// does not abort a shared certificate refresh for other concurrent callers.
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return v.fetchCerts(fctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.(map[string]*rsa.PublicKey), nil
+}
+
+func (v *FirebaseVerifier) fetchCerts(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.certsURL, nil)
 	if err != nil {
 		return nil, err
