@@ -43,7 +43,7 @@ chown 10001:10001 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
 chmod 700 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
 ```
 
-Fill in all `FILL_IN` values in `truenas.yaml` (keep the filled copy private), then install via TrueNAS **Apps → Discover Apps → Install via YAML**.
+Copy `truenas.yaml.example` to `truenas.yaml` (gitignored), fill in all `FILL_IN` values, then install via TrueNAS **Apps → Discover Apps → Install via YAML**.
 
 On each iPhone:
 1. Ensure Tailscale is connected.
