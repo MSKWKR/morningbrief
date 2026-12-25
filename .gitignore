@@ -8,7 +8,9 @@
 *.db-shm
 *.test
 .DS_Store
+truenas.yaml
 truenas.local.yaml
+*.tsbuildinfo
 # Built frontend assets & dependencies
 web/node_modules/
 web/dist/

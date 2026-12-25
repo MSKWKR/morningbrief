@@ -23,7 +23,7 @@ services:
       CWA_API_KEY: "FILL_IN_CWA_API_KEY"
       # Dedicated Anthropic API key with a small monthly spend limit (leave "" to skip Haiku summaries).
       ANTHROPIC_API_KEY: "FILL_IN_ANTHROPIC_API_KEY"
-      MOKU_NEWS_MODEL: claude-haiku-4-5-20251001
+      MOKU_NEWS_MODEL: claude-haiku-5-5
       MOKU_HAIKU_DAILY_LIMIT: "200"
       MOKU_RETENTION_DAYS: "30"
       MOKU_FETCH_TIME: "06:00"

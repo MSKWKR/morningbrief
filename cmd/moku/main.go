@@ -100,7 +100,7 @@ func buildPipeline(store *db.Store) *pipeline.Runner {
 
 	var sumClient pipeline.Summarizer
 	if key := env("ANTHROPIC_API_KEY", ""); key != "" {
-		model := env("MOKU_NEWS_MODEL", env("NEWS_MODEL", "claude-haiku-4-5-20251001"))
+		model := env("MOKU_NEWS_MODEL", env("NEWS_MODEL", "claude-haiku-5-5"))
 		sumClient = summarize.New(key, model)
 	} else {
 		log.Printf("moku: ANTHROPIC_API_KEY not set — using RSS excerpts without Haiku")
