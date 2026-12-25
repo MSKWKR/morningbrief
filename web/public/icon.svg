@@ -1,23 +1,17 @@
-<svg viewBox="-27 -51 210 210" fill="none" stroke="#132f49" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" color="#132f49" aria-label="moku">
-<rect x="-27" y="-51" width="210" height="210" fill="#a9dfff" stroke="none"/>
-<g transform="translate(100 49)">
-  <path stroke="currentColor" transform="rotate(0)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(30)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(60)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(90)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(120)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(150)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(180)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(210)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(240)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(270)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(300)" d="M0 -39v-8"/>
-  <path stroke="currentColor" transform="rotate(330)" d="M0 -39v-8"/>
-  <circle r="31" fill="#ffbf32"/>
-  <path d="M-9 -6v4M9 -6v4M-5 6q5 6 10 0" stroke-width="3.6"/>
-</g>
-<g transform="translate(4 8)">
-  <path d="M26 96C1 96 0 62 24 59a29 29 0 0 1 56-1c30-5 33 38 7 38Z" fill="white"/>
-  <path d="M43 67v4m19-4v4m-15 7q5 5 10 0" stroke-width="3.6"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="moku">
+  <rect width="512" height="512" fill="#a9dfff"/>
+  <g stroke="#132f49" stroke-width="24" stroke-linejoin="round">
+    <path d="M340 166h76a20 20 0 0 1 20 20v180a36 36 0 0 1-36 36h-60Z" fill="#e3f3ff"/>
+    <path d="M76 354V140a30 30 0 0 1 30-30h228a30 30 0 0 1 30 30v226a36 36 0 0 0 36 36H124a48 48 0 0 1-48-48Z" fill="#fffdf5"/>
+  </g>
+  <clipPath id="photo">
+    <rect x="116" y="150" width="208" height="124" rx="16"/>
+  </clipPath>
+  <g clip-path="url(#photo)">
+    <path fill="#ffcf43" d="M116 150h208v124H116z"/>
+    <circle cx="220" cy="223" r="49" fill="#ff702b"/>
+    <path d="M116 218Q198 218 272 274H116Z" fill="#50c39b"/>
+    <path d="M162 274Q242 218 324 218V274Z" fill="#147774"/>
+  </g>
+  <path d="M128 314h184m-184 44h122" fill="none" stroke="#132f49" stroke-width="24" stroke-linecap="round"/>
 </svg>
