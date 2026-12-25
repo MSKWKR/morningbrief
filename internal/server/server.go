@@ -408,8 +408,9 @@ func (s *Server) handleDeleteBookmark(w http.ResponseWriter, r *http.Request) {
 }
 
 type pushSubRequest struct {
-	Endpoint string `json:"endpoint"`
-	Keys     struct {
+	Endpoint       string `json:"endpoint"`
+	ExpirationTime *int64 `json:"expirationTime,omitempty"`
+	Keys           struct {
 		P256dh string `json:"p256dh"`
 		Auth   string `json:"auth"`
 	} `json:"keys"`
@@ -422,7 +423,9 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req pushSubRequest
-	if err := decodeJSON(r, &req); err != nil || req.Endpoint == "" || req.Keys.P256dh == "" || req.Keys.Auth == "" {
+	// Browsers serialize PushSubscription.toJSON() with extra standard fields
+	// such as expirationTime, so decode leniently and validate required fields.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || req.Endpoint == "" || req.Keys.P256dh == "" || req.Keys.Auth == "" {
 		writeErr(w, http.StatusBadRequest, "invalid_subscription", "valid push subscription required")
 		return
 	}
@@ -433,6 +436,10 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.cfg.Store.UpsertPushSubscription(r.Context(), id.UID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth, r.UserAgent()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "could not save subscription")
+		return
+	}
+	if err := s.cfg.Store.SetPushEnabled(r.Context(), id.UID, true); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", "could not enable notifications")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"subscribed": true})
@@ -450,6 +457,9 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Store.DeletePushSubscription(r.Context(), id.UID, req.Endpoint); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "could not delete subscription")
 		return
+	}
+	if subs, err := s.cfg.Store.ListPushSubscriptions(r.Context(), id.UID); err == nil && len(subs) == 0 {
+		_ = s.cfg.Store.SetPushEnabled(r.Context(), id.UID, false)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"subscribed": false})
 }
@@ -485,6 +495,8 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sent := 0
+	expired := 0
+	var lastErr error
 	for _, sub := range subs {
 		err := s.cfg.Push.Send(r.Context(), push.Subscription{
 			Endpoint: sub.Endpoint,
@@ -493,11 +505,23 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 		}, payload)
 		if errors.Is(err, push.ErrSubscriptionGone) {
 			_ = s.cfg.Store.DeletePushSubscriptionByEndpoint(r.Context(), sub.Endpoint)
+			expired++
 			continue
 		}
-		if err == nil {
-			sent++
+		if err != nil {
+			s.cfg.Logf("server: push test to %s failed: %v", u.UID, err)
+			lastErr = err
+			continue
 		}
+		sent++
+	}
+	if sent == 0 {
+		if expired > 0 && lastErr == nil {
+			writeErr(w, http.StatusGone, "subscription_expired", "Push subscription expired. Please enable notifications again on this device.")
+			return
+		}
+		writeErr(w, http.StatusBadGateway, "push_failed", "Could not deliver test notification to the push service.")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"sent": sent})
 }

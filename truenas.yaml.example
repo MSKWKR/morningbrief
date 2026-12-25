@@ -38,7 +38,7 @@ services:
       # Optional comma-separated family email allowlist.
       MOKU_ALLOWED_EMAILS: "FILL_IN_ALLOWED_EMAILS"
       # VAPID keys auto-generate and persist in SQLite on first run.
-      MOKU_VAPID_SUBJECT: mailto:moku@localhost
+      MOKU_VAPID_SUBJECT: https://github.com/MSKWKR/morningbrief
     volumes:
       - type: bind
         source: /mnt/FILL_IN/apps/moku/db

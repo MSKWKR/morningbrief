@@ -119,7 +119,7 @@ func buildPipeline(store *db.Store) *pipeline.Runner {
 }
 
 func loadOrCreateVAPID(ctx context.Context, store *db.Store) (push.Keys, error) {
-	sub := env("MOKU_VAPID_SUBJECT", "mailto:moku@localhost")
+	sub := env("MOKU_VAPID_SUBJECT", "https://github.com/MSKWKR/morningbrief")
 	pub := env("MOKU_VAPID_PUBLIC_KEY", "")
 	priv := env("MOKU_VAPID_PRIVATE_KEY", "")
 	if pub != "" && priv != "" {

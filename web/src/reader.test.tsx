@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BriefView } from './components/BriefView'
+import { SettingsView } from './components/SettingsView'
 import { demoBackend } from './demo'
 import { settingsFor } from './preferences'
 
@@ -59,5 +60,67 @@ describe('reading a morning edition', () => {
     expect(onSave).toHaveBeenCalledWith(section.items[0])
     act(() => tabs[0].click())
     expect(container.querySelectorAll('.story')).toHaveLength(brief.sections.flatMap(s => s.items).length)
+  })
+
+  it('shows a single notification setup button until a device is enabled, without leaving unsaved changes', async () => {
+    demoBackend.initialSession('en')
+    const config = demoBackend.getConfig()
+    const profile = { ...demoBackend.getMe(), push_enabled: false, push_devices: 0 }
+
+    let subscribed: object | null = null
+    vi.stubGlobal('Notification', { requestPermission: vi.fn() })
+    vi.stubGlobal('PushManager', function PushManager() {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { ready: Promise.resolve({ pushManager: { getSubscription: vi.fn(() => Promise.resolve(subscribed)) } }) },
+    })
+
+    const onEnablePush = vi.fn().mockImplementation(async () => {
+      subscribed = { endpoint: 'https://web.push.apple.com/Q123' }
+    })
+    await act(async () => {
+      root.render(
+        <SettingsView
+          profile={profile}
+          config={config}
+          onSave={vi.fn()}
+          onEnablePush={onEnablePush}
+          onDisablePush={vi.fn()}
+          onTestPush={vi.fn()}
+          onSignOut={vi.fn()}
+        />,
+      )
+    })
+
+    // First-time view: only the single Enable button, no separate daily toggle or time input yet.
+    expect(container.querySelector('#push-time')).toBeNull()
+    const enableBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Enable morning notifications'),
+    )
+    expect(enableBtn).toBeTruthy()
+
+    // Re-render with server-updated profile after enabling: reveals time + test button, no save bar.
+    await act(async () => {
+      enableBtn!.click()
+    })
+    expect(onEnablePush).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      root.render(
+        <SettingsView
+          profile={{ ...profile, push_enabled: true, push_devices: 1 }}
+          config={config}
+          onSave={vi.fn()}
+          onEnablePush={onEnablePush}
+          onDisablePush={vi.fn()}
+          onTestPush={vi.fn()}
+          onSignOut={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('#push-time')).not.toBeNull()
+    expect(container.textContent).toContain('Send test notification')
+    expect(container.querySelector('.save-bar')).toBeNull()
   })
 })

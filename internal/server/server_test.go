@@ -137,4 +137,39 @@ func TestServerMultiUserIsolationAndAuth(t *testing.T) {
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"bookmarks":[]`)) {
 		t.Fatalf("bob bookmarks = %d: %s", rec.Code, rec.Body.String())
 	}
+
+	// Push subscribe accepts standard browser PushSubscription.toJSON() (with expirationTime: null)
+	// and automatically turns push_enabled on for the user.
+	subPayload := `{"endpoint":"https://web.push.apple.com/Q123","expirationTime":null,"keys":{"p256dh":"BOrTestKey","auth":"AuthSecret"}}`
+	req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(subPayload))
+	req.Header.Set("Authorization", "Bearer tok-bob")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("push subscribe = %d: %s", rec.Code, rec.Body.String())
+	}
+	bobAfterSub, err := store.GetUser(ctx, "uid-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bobAfterSub.PushEnabled || bobAfterSub.PushDevices != 1 {
+		t.Fatalf("after subscribe: push_enabled=%v push_devices=%d, want true/1", bobAfterSub.PushEnabled, bobAfterSub.PushDevices)
+	}
+
+	// Unsubscribing the last device automatically turns push_enabled back off.
+	unsubPayload := `{"endpoint":"https://web.push.apple.com/Q123"}`
+	req = httptest.NewRequest(http.MethodDelete, "/api/push/subscribe", bytes.NewBufferString(unsubPayload))
+	req.Header.Set("Authorization", "Bearer tok-bob")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("push unsubscribe = %d: %s", rec.Code, rec.Body.String())
+	}
+	bobAfterUnsub, err := store.GetUser(ctx, "uid-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bobAfterUnsub.PushEnabled || bobAfterUnsub.PushDevices != 0 {
+		t.Fatalf("after unsubscribe: push_enabled=%v push_devices=%d, want false/0", bobAfterUnsub.PushEnabled, bobAfterUnsub.PushDevices)
+	}
 }

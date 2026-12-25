@@ -82,11 +82,18 @@ export const copy = {
     topicsNote: 'Choose and order your topics. Newly added topics appear in tomorrow’s 06:00 edition.',
     moveUp: 'Up',
     moveDown: 'Down',
+    pushIntro: 'Get one daily notification when your morning brief is ready.',
+    pushEnablePrimary: 'Enable morning notifications',
     pushToggle: 'Daily morning notification',
+    pushPausedNote: 'Daily delivery is paused. Turn the switch on and save to resume.',
     pushTime: 'Delivery time (Asia/Taipei)',
     pushEnableDevice: 'Enable on this device',
     pushDisableDevice: 'Disable on this device',
     pushTest: 'Send test notification',
+    pushEnabledOnDevice: (total: number) =>
+      total > 1 ? `Enabled on this device · ${total} devices total` : 'Enabled on this device',
+    pushOtherDevices: (n: number) =>
+      n === 1 ? 'Enabled on 1 other device' : `Enabled on ${n} other devices`,
     pushActiveDevices: (n: number) => (n === 1 ? '1 device connected' : `${n} devices connected`),
     pushIOSGuide:
       'On iPhone or iPad, tap Share → Add to Home Screen first, then open moku from your Home Screen to enable notifications.',
@@ -185,11 +192,17 @@ export const copy = {
     topicsNote: '勾選想看的主題並調整先後順序。新訂閱的主題將於明日 06:00 早報開始收錄。',
     moveUp: '上移',
     moveDown: '下移',
-    pushToggle: '開啟每日早報通知',
+    pushIntro: '每天早報整理完成時，發送一則通知提醒您。',
+    pushEnablePrimary: '開啟早晨推播通知',
+    pushToggle: '每日早報推播',
+    pushPausedNote: '每日推播已暫停，重新開啟並儲存即可恢復。',
     pushTime: '推播時間（台北時間）',
     pushEnableDevice: '在此裝置啟用通知',
     pushDisableDevice: '關閉此裝置通知',
     pushTest: '發送測試通知',
+    pushEnabledOnDevice: (total: number) =>
+      total > 1 ? `此裝置已啟用・共 ${total} 台裝置` : '此裝置已啟用',
+    pushOtherDevices: (n: number) => `已在其他 ${n} 台裝置啟用`,
     pushActiveDevices: (n: number) => `已連結 ${n} 台裝置`,
     pushIOSGuide:
       '使用 iPhone / iPad 時，請先點選 Safari「分享 → 加入主畫面」，並從主畫面圖示開啟 moku 即可啟用推播通知。',

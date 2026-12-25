@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 )
+
+const defaultVAPIDSubject = "https://github.com/MSKWKR/morningbrief"
 
 // ErrSubscriptionGone indicates the push service returned 404 or 410,
 // meaning the subscription is expired and should be removed from storage.
@@ -31,9 +35,31 @@ func GenerateKeys(subject string) (Keys, error) {
 		return Keys{}, fmt.Errorf("push: generate vapid keys: %w", err)
 	}
 	if subject == "" {
-		subject = "mailto:moku@localhost"
+		subject = defaultVAPIDSubject
 	}
 	return Keys{PublicKey: pub, PrivateKey: priv, Subject: subject}, nil
+}
+
+// normalizeSubscriber prepares the VAPID subject for webpush-go, which
+// unconditionally prepends "mailto:" to any value not starting with "https:".
+// It also replaces localhost addresses (rejected by Apple APNs) with a valid
+// RFC 8292 https: contact URI.
+func normalizeSubscriber(subject string) string {
+	s := strings.TrimSpace(subject)
+	if len(s) >= 7 && strings.EqualFold(s[:7], "mailto:") {
+		s = strings.TrimSpace(s[7:])
+	}
+	if s == "" {
+		return defaultVAPIDSubject
+	}
+	if strings.HasPrefix(s, "https://") {
+		return s
+	}
+	lower := strings.ToLower(s)
+	if strings.HasSuffix(lower, "@localhost") || strings.HasSuffix(lower, "@localhost.localdomain") || !strings.Contains(s, "@") {
+		return defaultVAPIDSubject
+	}
+	return s
 }
 
 // Subscription holds the browser PushSubscription fields.
@@ -85,7 +111,7 @@ func (s *Sender) Send(_ context.Context, sub Subscription, payload Payload) erro
 		},
 	}
 	resp, err := webpush.SendNotification(data, wpSub, &webpush.Options{
-		Subscriber:      s.keys.Subject,
+		Subscriber:      normalizeSubscriber(s.keys.Subject),
 		VAPIDPublicKey:  s.keys.PublicKey,
 		VAPIDPrivateKey: s.keys.PrivateKey,
 		TTL:             3600,
@@ -101,6 +127,11 @@ func (s *Sender) Send(_ context.Context, sub Subscription, payload Payload) erro
 		return ErrSubscriptionGone
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		msg := strings.TrimSpace(string(body))
+		if msg != "" {
+			return fmt.Errorf("push: endpoint returned status %d: %s", resp.StatusCode, msg)
+		}
 		return fmt.Errorf("push: endpoint returned status %d", resp.StatusCode)
 	}
 	return nil
