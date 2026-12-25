@@ -8,7 +8,7 @@
 
 services:
   moku:
-    image: FILL_IN_DOCKERHUB_USER/moku:latest
+    image: &moku-image FILL_IN_DOCKERHUB_USER/moku:sha-FILL_IN_COMMIT@sha256:FILL_IN_IMAGE_DIGEST
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
@@ -30,14 +30,17 @@ services:
       MOKU_FETCH_TIME: "06:00"
       MOKU_PRUNE_TIME: "03:00"
       MOKU_DB_PATH: /data/moku.db
+      # Only Tailscale Serve can reach this container from outside the stack.
+      MOKU_TRUST_FORWARDED_PROTO: "true"
       # Firebase Auth & client config.
       FIREBASE_PROJECT_ID: "FILL_IN_FIREBASE_PROJECT_ID"
       FIREBASE_API_KEY: "FILL_IN_FIREBASE_API_KEY"
       FIREBASE_AUTH_DOMAIN: "FILL_IN_FIREBASE_AUTH_DOMAIN"
       FIREBASE_APP_ID: "FILL_IN_FIREBASE_APP_ID"
       FIREBASE_MESSAGING_SENDER_ID: "FILL_IN_FIREBASE_MESSAGING_SENDER_ID"
-      # Required comma-separated family email allowlist (fails closed if empty unless MOKU_ALLOW_OPEN_SIGNUP=true).
-      MOKU_ALLOWED_EMAILS: "FILL_IN_ALLOWED_EMAILS"
+      # This stack uses private Tailscale Serve with Funnel disabled and no published Moku port.
+      # Allow any email-verified account in this Firebase project that can reach Moku.
+      MOKU_ALLOW_OPEN_SIGNUP: "true"
       # VAPID keys auto-generate and persist in SQLite on first run.
       MOKU_VAPID_SUBJECT: https://github.com/MSKWKR/morningbrief
     volumes:
@@ -47,7 +50,7 @@ services:
         bind: { create_host_path: false }
 
   backup:
-    image: FILL_IN_DOCKERHUB_USER/moku:latest
+    image: *moku-image
     command: ["backup", "--loop"]
     restart: unless-stopped
     user: "10001:10001"

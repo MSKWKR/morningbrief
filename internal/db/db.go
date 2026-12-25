@@ -261,13 +261,24 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // BackupTo writes a consistent point-in-time SQLite snapshot to dstPath.
 func (s *Store) BackupTo(ctx context.Context, dstPath string) error {
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	// Remove destination if it somehow exists; VACUUM INTO requires a fresh path.
-	_ = os.Remove(dstPath)
-	_, err := s.db.ExecContext(ctx, "VACUUM INTO ?", dstPath)
-	return err
+	// VACUUM INTO accepts an empty file. Create it with owner-only permissions
+	// and move it into place once the snapshot is complete.
+	file, err := os.CreateTemp(dir, ".moku-backup-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", file.Name()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), dstPath)
 }
 
 // EnsureUser creates a user with sensible defaults on first sign-in or updates
@@ -736,18 +747,28 @@ func (s *Store) ListBookmarks(ctx context.Context, uid string) ([]Bookmark, erro
 	return out, rows.Err()
 }
 
+// ErrPushSubscriptionOwned indicates that a push endpoint belongs to another user.
+var ErrPushSubscriptionOwned = errors.New("push endpoint already registered")
+
 // UpsertPushSubscription saves a browser Web Push subscription for uid.
 func (s *Store) UpsertPushSubscription(ctx context.Context, uid, endpoint, p256dh, authKey, ua string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `
+	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO push_subscriptions (uid, endpoint, p256dh, auth, user_agent, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(endpoint) DO UPDATE SET
-			uid = excluded.uid,
 			p256dh = excluded.p256dh,
 			auth = excluded.auth,
-			user_agent = excluded.user_agent`,
+			user_agent = excluded.user_agent
+		WHERE push_subscriptions.uid = excluded.uid`,
 		uid, endpoint, p256dh, authKey, ua, now)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed == 0 {
+		return ErrPushSubscriptionOwned
+	}
 	return err
 }
 
@@ -764,9 +785,11 @@ func (s *Store) SetPushEnabled(ctx context.Context, uid string, enabled bool) er
 	return err
 }
 
-// DeletePushSubscriptionByEndpoint removes an expired (404/410) push subscription.
-func (s *Store) DeletePushSubscriptionByEndpoint(ctx context.Context, endpoint string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint = ?`, endpoint)
+// DeleteExpiredPushSubscription removes the subscription used for a send that returned 404 or 410.
+func (s *Store) DeleteExpiredPushSubscription(ctx context.Context, sub PushSub) error {
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM push_subscriptions WHERE id = ? AND uid = ? AND p256dh = ? AND auth = ?`,
+		sub.ID, sub.UID, sub.P256dh, sub.Auth)
 	return err
 }
 

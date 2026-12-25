@@ -5,6 +5,7 @@
 //
 //	moku serve          # run HTTP server + daily scheduler (default)
 //	moku fetch-now      # run today's 06:00 weather + news batch immediately
+//	moku healthcheck    # check the default HTTP server from inside the container
 //	moku backup         # run one atomic SQLite backup into MOKU_BACKUP_DIR
 //	moku backup --loop  # run nightly SQLite backup loop (for TrueNAS backup sidecar)
 package main
@@ -75,14 +76,38 @@ func main() {
 		err = runServe(ctx, args)
 	case "fetch-now":
 		err = runFetchNow(ctx, args)
+	case "healthcheck":
+		err = runHealthcheck(ctx)
 	case "backup":
 		err = runBackup(ctx, args)
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected serve, fetch-now, or backup)", cmd)
+		err = fmt.Errorf("unknown subcommand %q (expected serve, fetch-now, healthcheck, or backup)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func runHealthcheck(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8787/health", nil)
+	if err != nil {
+		return err
+	}
+	client := http.Client{
+		Timeout: 4 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck: HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func openStore() (*db.Store, error) {
@@ -203,8 +228,9 @@ func runServe(ctx context.Context, args []string) error {
 			AppID:             env("FIREBASE_APP_ID", ""),
 			MessagingSenderID: env("FIREBASE_MESSAGING_SENDER_ID", ""),
 		},
-		StaticFS: staticFS,
-		Logf:     log.Printf,
+		StaticFS:            staticFS,
+		TrustForwardedProto: strings.EqualFold(env("MOKU_TRUST_FORWARDED_PROTO", ""), "true"),
+		Logf:                log.Printf,
 	})
 
 	sched := &scheduler.Scheduler{

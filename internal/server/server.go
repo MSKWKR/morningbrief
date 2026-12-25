@@ -38,12 +38,13 @@ type FirebaseClientConfig struct {
 
 // Config configures the HTTP server.
 type Config struct {
-	Store          *db.Store
-	Verifier       auth.Verifier
-	Push           *push.Sender
-	FirebaseClient FirebaseClientConfig
-	StaticFS       fs.FS // optional built PWA files
-	Logf           func(string, ...any)
+	Store               *db.Store
+	Verifier            auth.Verifier
+	Push                *push.Sender
+	FirebaseClient      FirebaseClientConfig
+	StaticFS            fs.FS // optional built PWA files
+	TrustForwardedProto bool
+	Logf                func(string, ...any)
 }
 
 const (
@@ -100,7 +101,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", cspHeader)
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r.TLS != nil || (s.cfg.TrustForwardedProto && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 	}
 	s.mux.ServeHTTP(w, r)
@@ -494,6 +495,10 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		ua = ua[:maxUserAgentLen]
 	}
 	if err := s.cfg.Store.UpsertPushSubscription(r.Context(), id.UID, req.Endpoint, req.Keys.P256dh, req.Keys.Auth, ua); err != nil {
+		if errors.Is(err, db.ErrPushSubscriptionOwned) {
+			writeErr(w, http.StatusConflict, "endpoint_conflict", "push subscription is already registered")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "db_error", "could not save subscription")
 		return
 	}
@@ -585,7 +590,7 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 			Auth:     sub.Auth,
 		}, payload)
 		if errors.Is(err, push.ErrSubscriptionGone) {
-			_ = s.cfg.Store.DeletePushSubscriptionByEndpoint(r.Context(), sub.Endpoint)
+			_ = s.cfg.Store.DeleteExpiredPushSubscription(r.Context(), sub)
 			expired++
 			continue
 		}
