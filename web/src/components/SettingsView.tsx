@@ -49,6 +49,12 @@ export function SettingsView({
     void hasActiveBrowserPush().then(setDeviceSubscribed)
   }, [profile.push_devices])
 
+  // Keep draft.push_enabled synced when subscribing/unsubscribing a device
+  // updates the server-side push_enabled flag immediately.
+  useEffect(() => {
+    setDraft((d) => (d.push_enabled === profile.push_enabled ? d : { ...d, push_enabled: profile.push_enabled }))
+  }, [profile.push_enabled])
+
   const s = t(draft.lang)
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(settingsFor(profile))
@@ -133,7 +139,6 @@ export function SettingsView({
       } else {
         await onEnablePush()
         setDeviceSubscribed(true)
-        setDraft((d) => ({ ...d, push_enabled: true }))
       }
     } catch (err) {
       setPushErr(err instanceof Error ? err.message : 'Push setup failed')
@@ -349,54 +354,93 @@ export function SettingsView({
 
       <section className="settings-group">
         <h2>{s.secNotifications}</h2>
-        <label className="toggle-row">
-          <span>{s.pushToggle}</span>
-          <input
-            type="checkbox"
-            checked={draft.push_enabled}
-            onChange={(e) => setDraft({ ...draft, push_enabled: e.target.checked })}
-          />
-        </label>
-
-        <div className="field" style={{ marginTop: '0.6rem' }}>
-          <label htmlFor="push-time">{s.pushTime}</label>
-          <input
-            id="push-time"
-            type="time"
-            value={draft.push_time}
-            onChange={(e) => setDraft({ ...draft, push_time: e.target.value })}
-          />
-        </div>
 
         {needsIOSHomeScreen && <div className="info-msg">{s.pushIOSGuide}</div>}
         {!pushSupported && !needsIOSHomeScreen && <div className="info-msg">{s.pushUnsupported}</div>}
         {pushErr && <div className="error-msg">{pushErr}</div>}
         {pushNote && <div className="info-msg">{pushNote}</div>}
 
-        {pushSupported && !needsIOSHomeScreen && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+        {pushSupported && !needsIOSHomeScreen && !deviceSubscribed && profile.push_devices === 0 && (
+          <>
+            <p style={{ margin: '0 0 0.75rem', fontSize: '0.88rem', color: 'var(--muted)' }}>
+              {s.pushIntro}
+            </p>
             <button
               type="button"
-              className={deviceSubscribed ? 'secondary-btn' : 'primary-btn'}
+              className="primary-btn"
               disabled={pushBusy}
               onClick={() => void handlePushToggleDevice()}
             >
-              {deviceSubscribed ? s.pushDisableDevice : s.pushEnableDevice}
+              {s.pushEnablePrimary}
             </button>
-            {deviceSubscribed && (
-              <button
-                type="button"
-                className="secondary-btn"
-                disabled={pushBusy}
-                onClick={() => void handleTestPush()}
-              >
-                {s.pushTest}
-              </button>
+          </>
+        )}
+
+        {pushSupported && !needsIOSHomeScreen && (deviceSubscribed || profile.push_devices > 0) && (
+          <>
+            <label className="toggle-row">
+              <span>{s.pushToggle}</span>
+              <input
+                type="checkbox"
+                checked={draft.push_enabled}
+                onChange={(e) => setDraft({ ...draft, push_enabled: e.target.checked })}
+              />
+            </label>
+
+            {draft.push_enabled ? (
+              <div className="field" style={{ marginTop: '0.6rem' }}>
+                <label htmlFor="push-time">{s.pushTime}</label>
+                <input
+                  id="push-time"
+                  type="time"
+                  value={draft.push_time}
+                  onChange={(e) => setDraft({ ...draft, push_time: e.target.value })}
+                />
+              </div>
+            ) : (
+              <p style={{ margin: '0.5rem 0 0.75rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
+                {s.pushPausedNote}
+              </p>
             )}
-            <span style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-              {s.pushActiveDevices(profile.push_devices)}
-            </span>
-          </div>
+
+            <p style={{ margin: '0 0 0.65rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
+              {deviceSubscribed
+                ? s.pushEnabledOnDevice(Math.max(1, profile.push_devices))
+                : s.pushOtherDevices(profile.push_devices)}
+            </p>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+              {deviceSubscribed ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={pushBusy}
+                    onClick={() => void handleTestPush()}
+                  >
+                    {s.pushTest}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={pushBusy}
+                    onClick={() => void handlePushToggleDevice()}
+                  >
+                    {s.pushDisableDevice}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={pushBusy}
+                  onClick={() => void handlePushToggleDevice()}
+                >
+                  {s.pushEnableDevice}
+                </button>
+              )}
+            </div>
+          </>
         )}
       </section>
 

@@ -32,20 +32,46 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
   return outputArray
 }
 
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
 export async function subscribeBrowserPush(vapidPublicKey: string): Promise<PushSubscriptionJSON> {
   const perm = await Notification.requestPermission()
   if (perm !== 'granted') {
     throw new Error('Notification permission was not granted.')
   }
+  const appServerKey = urlBase64ToUint8Array(vapidPublicKey)
   const reg = await navigator.serviceWorker.ready
   let sub = await reg.pushManager.getSubscription()
+  if (sub) {
+    const existingKey = sub.options?.applicationServerKey
+    if (existingKey && !equalBytes(new Uint8Array(existingKey), appServerKey)) {
+      await sub.unsubscribe()
+      sub = null
+    }
+  }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      applicationServerKey: appServerKey,
     })
   }
-  return sub.toJSON()
+  const json = sub.toJSON()
+  if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+    throw new Error('Browser returned an incomplete push subscription. Please try again.')
+  }
+  return {
+    endpoint: json.endpoint,
+    keys: {
+      p256dh: json.keys.p256dh,
+      auth: json.keys.auth,
+    },
+  }
 }
 
 export async function unsubscribeBrowserPush(): Promise<string | null> {

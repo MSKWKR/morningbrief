@@ -757,6 +757,13 @@ func (s *Store) DeletePushSubscription(ctx context.Context, uid, endpoint string
 	return err
 }
 
+// SetPushEnabled toggles the user's daily morning push schedule without altering other settings.
+func (s *Store) SetPushEnabled(ctx context.Context, uid string, enabled bool) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET push_enabled = ?, updated_at = ? WHERE uid = ?`, boolInt(enabled), now, uid)
+	return err
+}
+
 // DeletePushSubscriptionByEndpoint removes an expired (404/410) push subscription.
 func (s *Store) DeletePushSubscriptionByEndpoint(ctx context.Context, endpoint string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint = ?`, endpoint)
