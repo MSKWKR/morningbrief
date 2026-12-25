@@ -1,4 +1,7 @@
-import { formatBriefDate, formatTimeAgo, t } from '../i18n'
+import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { Story } from './Story'
+import { formatBriefDate, t } from '../i18n'
 import type { ArticleItem, BriefResponse, Lang } from '../types'
 import { WeatherCard } from './WeatherCard'
 
@@ -7,7 +10,6 @@ interface BriefViewProps {
   lang: Lang
   loading: boolean
   error: string | null
-  selectedDate: string
   onSelectDate: (date: string) => void
   onRetry: () => void
   onToggleRead: (article: ArticleItem) => void
@@ -20,7 +22,6 @@ export function BriefView({
   lang,
   loading,
   error,
-  selectedDate,
   onSelectDate,
   onRetry,
   onToggleRead,
@@ -28,6 +29,7 @@ export function BriefView({
   onToggleBookmark,
 }: BriefViewProps) {
   const s = t(lang)
+  const [filter, setFilter] = useState('')
 
   if (loading && !brief) {
     return (
@@ -37,7 +39,7 @@ export function BriefView({
     )
   }
 
-  if (error && !brief) {
+  if (error) {
     return (
       <div className="empty-state">
         <p>{error}</p>
@@ -50,101 +52,59 @@ export function BriefView({
 
   if (!brief) return null
 
-  const activeDate = selectedDate || brief.date
-  const dateOptions = brief.available_dates.includes(activeDate)
-    ? brief.available_dates
-    : [activeDate, ...brief.available_dates]
-
-  const hasContent =
-    brief.weather.length > 0 || brief.sections.some((sec) => sec.items.length > 0)
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date())
+  const dates = [...new Set([today, brief.date, ...brief.available_dates])]
+  const active = brief.sections.find(section => section.id === filter)
+  const sections = active ? [active] : brief.sections
+  const hasStories = brief.sections.some(section => section.items.length > 0)
 
   return (
-    <div>
+    <>
       <header className="edition-header">
-        <h1 className="edition-date">{formatBriefDate(brief.date, lang)}</h1>
-        {dateOptions.length > 1 && (
-          <select
-            aria-label={s.archiveLabel}
-            className="date-select"
-            value={brief.date}
-            onChange={(e) => onSelectDate(e.target.value)}
-          >
-            {dateOptions.map((d, idx) => (
-              <option key={d} value={d}>
-                {idx === 0 ? `${d} (${s.todayLabel})` : d}
-              </option>
-            ))}
-          </select>
-        )}
+        <h1 className="date">
+          {formatBriefDate(brief.date, lang)}
+          {dates.length > 1 && (
+            <>
+              <ChevronDown />
+              <select aria-label={s.archiveLabel} value={brief.date} disabled={loading}
+                onChange={e => onSelectDate(e.target.value === today ? '' : e.target.value)}>
+                {dates.map(d => (
+                  <option key={d} value={d}>{d === today ? s.todayLabel : formatBriefDate(d, lang)}</option>
+                ))}
+              </select>
+            </>
+          )}
+        </h1>
+        {brief.weather.map(w => (
+          <WeatherCard key={w.city + w.district} card={w} lang={lang} />
+        ))}
       </header>
-
-      {brief.weather.length > 0 && (
-        <div className="weather-stack">
-          {brief.weather.map((w) => (
-            <WeatherCard key={`${w.city}-${w.district}`} card={w} lang={lang} />
+      {brief.sections.length > 1 && hasStories && (
+        <div className="filters" role="group" aria-label={s.secTopics}>
+          <button aria-pressed={!active} onClick={() => setFilter('')}>{s.all}</button>
+          {brief.sections.map(sec => (
+            <button key={sec.id} aria-pressed={active?.id === sec.id} onClick={() => setFilter(sec.id)}>
+              {sec.name}
+            </button>
           ))}
         </div>
       )}
-
-      {!hasContent ? (
+      {!hasStories ? (
         <div className="empty-state">
           <h2>{s.emptyBriefTitle}</h2>
           <p>{s.emptyBriefBody}</p>
         </div>
       ) : (
-        brief.sections.map((sec) => (
-          <section className="topic-section" key={sec.id}>
-            <div className="topic-head">
-              <h2 className="topic-title">{sec.name}</h2>
-              <span className="topic-count">{s.storiesCount(sec.items.length)}</span>
-            </div>
-
-            {sec.items.length === 0 ? (
-              <p className="topic-empty">{s.emptyTopic}</p>
-            ) : (
-              <ul className="story-list">
-                {sec.items.map((item) => (
-                  <li className={`story-item${item.is_read ? ' is-read' : ''}`} key={item.id}>
-                    <a
-                      className="story-link"
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => onOpenArticle(item)}
-                    >
-                      <h3 className="story-title">{item.title}</h3>
-                      {item.summary && <p className="story-summary">{item.summary}</p>}
-                    </a>
-                    <div className="story-footer">
-                      <div className="story-meta">
-                        <span className="source-name">{item.source_name}</span>
-                        {item.ransomware && <span className="tag-danger">{s.ransomwareTag}</span>}
-                        {item.published_at && <span>{formatTimeAgo(item.published_at, lang)}</span>}
-                      </div>
-                      <div className="story-actions">
-                        <button
-                          type="button"
-                          className={`ghost-btn${item.is_bookmarked ? ' active' : ''}`}
-                          onClick={() => onToggleBookmark(item)}
-                        >
-                          {item.is_bookmarked ? s.saved : s.save}
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost-btn"
-                          onClick={() => onToggleRead(item)}
-                        >
-                          {item.is_read ? s.markUnread : s.markRead}
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))
+        <ul className="feed">
+          {sections.map(sec => sec.items.length ? sec.items.map(item => (
+            <Story key={item.id} story={item} lang={lang} topic={sec.name}
+              onSave={() => onToggleBookmark(item)} onRead={() => onToggleRead(item)}
+              onOpen={() => onOpenArticle(item)} />
+          )) : (
+            <li key={sec.id} className="empty-state"><h2>{sec.name}</h2><p>{s.emptyTopic}</p></li>
+          ))}
+        </ul>
       )}
-    </div>
+    </>
   )
 }

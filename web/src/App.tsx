@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Auth, User as FirebaseUser } from 'firebase/auth'
+import { Bookmark, Moon, Newspaper, Settings, Sun } from 'lucide-react'
+import { applyAppearance, settingsFor } from './preferences'
 import { api, IS_DEMO } from './api'
 import { AuthView } from './components/AuthView'
 import { BookmarksView } from './components/BookmarksView'
@@ -34,12 +36,13 @@ export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [fbAuth, setFbAuth] = useState<Auth | null>(null)
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null)
-  const [demoSession, setDemoSession] = useState(() => (IS_DEMO ? demoBackend.getCurrentSession() : null))
+  const [uiLang, setUiLang] = useState<Lang>(navigator.language.startsWith('zh') ? 'zh-TW' : 'en')
+  const [demoSession, setDemoSession] = useState(() => IS_DEMO ? demoBackend.initialSession(uiLang) : null)
+  const [updating, setUpdating] = useState(false)
   const [authReady, setAuthReady] = useState(IS_DEMO)
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [authInfo, setAuthInfo] = useState<string | null>(null)
-  const [uiLang, setUiLang] = useState<Lang>('zh-TW')
 
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [tab, setTab] = useState<Tab>('today')
@@ -109,18 +112,14 @@ export function App() {
       ? fbUser.email
       : null
 
-  // Apply user's reading theme & text size
   useEffect(() => {
-    if (!profile) return
-    setUiLang(profile.lang)
-    document.documentElement.lang = profile.lang === 'zh-TW' ? 'zh-Hant-TW' : 'en'
-    document.documentElement.dataset.size = String(profile.text_size)
-    if (profile.theme === 'auto') {
-      delete document.documentElement.dataset.theme
-    } else {
-      document.documentElement.dataset.theme = profile.theme
-    }
-  }, [profile])
+    document.documentElement.lang = uiLang === 'zh-TW' ? 'zh-Hant-TW' : 'en'
+  }, [uiLang])
+
+  useEffect(() => {
+    if (profile) setUiLang(profile.lang)
+    if (tab !== 'settings' || !profile) applyAppearance(profile ?? { theme: 'auto', text_size: 1 })
+  }, [profile, tab])
 
   const loadData = useCallback(
     async (date?: string) => {
@@ -215,11 +214,15 @@ export function App() {
       } else if (fbUser) {
         const reloaded = await firebaseReloadUser(fbUser)
         await reloaded.getIdToken(true)
-        setFbUser({ ...reloaded } as FirebaseUser)
+        // Keep the Firebase instance so getIdToken remains available.
+        setFbUser(reloaded)
+        setAuthInfo(null)
         if (!reloaded.emailVerified) {
           setAuthError(uiLang === 'zh-TW' ? '尚未偵測到驗證完成，請點擊信中連結後再試。' : 'Email still unverified. Click the link in your inbox, then try again.')
         }
       }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : t(uiLang).errorLoad)
     } finally {
       setAuthBusy(false)
     }
@@ -253,6 +256,7 @@ export function App() {
     }
     setTab('today')
     setSelectedDate('')
+    window.scrollTo(0, 0)
   }
 
   // Reader actions
@@ -352,7 +356,32 @@ export function App() {
     showToast(t(uiLang).pushTestSent)
   }
 
+  const navigate = (next: Tab) => {
+    setTab(next)
+    setToast(null)
+    if (next === 'today') setSelectedDate('')
+    window.scrollTo(0, 0)
+  }
+
+  const quickChange = async (change: Partial<Pick<SettingsUpdate, 'theme' | 'lang'>>) => {
+    if (!profile || updating) return
+    setUpdating(true)
+    try {
+      const token = await getToken()
+      setProfile(await api.updateSettings(token, { ...settingsFor(profile), ...change }))
+    } catch {
+      showToast(t(uiLang).saveError)
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   const s = t(uiLang)
+  const tabs = [
+    { id: 'today', label: s.navToday, Icon: Newspaper },
+    { id: 'saved', label: s.navSaved, Icon: Bookmark },
+    { id: 'settings', label: s.navSettings, Icon: Settings },
+  ] as const
 
   if (!authReady) {
     return (
@@ -366,86 +395,65 @@ export function App() {
 
   if (!isAuthenticatedAndVerified) {
     return (
-      <>
-        {IS_DEMO && <div className="proto-bar">{s.protoBanner}</div>}
-        <AuthView
-          lang={uiLang}
-          onChangeLang={setUiLang}
-          pendingVerifyEmail={pendingVerifyEmail}
-          busy={authBusy}
-          error={authError}
-          info={authInfo}
-          onSignIn={handleSignIn}
-          onSignUp={handleSignUp}
-          onResetPassword={handleResetPassword}
-          onCheckVerified={handleCheckVerified}
-          onResendVerification={handleResendVerification}
-          onSignOut={handleSignOut}
-          onDemoPreset={
-            IS_DEMO
-              ? (preset) => {
-                  setAuthError(null)
-                  setDemoSession(demoBackend.signInPreset(preset))
-                }
-              : undefined
-          }
-          onDemoVerifyNow={
-            IS_DEMO
-              ? () => {
-                  setDemoSession(demoBackend.verifyCurrent())
-                }
-              : undefined
-          }
-        />
-      </>
+      <AuthView
+        lang={uiLang}
+        onChangeLang={setUiLang}
+        pendingVerifyEmail={pendingVerifyEmail}
+        busy={authBusy}
+        error={authError}
+        info={authInfo}
+        onSignIn={handleSignIn}
+        onSignUp={handleSignUp}
+        onResetPassword={handleResetPassword}
+        onCheckVerified={handleCheckVerified}
+        onResendVerification={handleResendVerification}
+        onSignOut={handleSignOut}
+        onDemoPreset={
+          IS_DEMO
+            ? (preset) => {
+                setAuthError(null)
+                setDemoSession(demoBackend.signInPreset(preset))
+              }
+            : undefined
+        }
+        onDemoVerifyNow={
+          IS_DEMO
+            ? () => {
+                setDemoSession(demoBackend.verifyCurrent())
+              }
+            : undefined
+        }
+      />
     )
   }
 
   return (
     <div className="app-shell">
-      {IS_DEMO && <div className="proto-bar">{s.protoBanner}</div>}
-      {offline && <div className="offline-bar">{s.offlineNotice}</div>}
-
       <header className="masthead">
-        <div className="masthead-inner">
-          <button type="button" className="wordmark" onClick={() => setTab('today')}>
-            <img src="./icon-192.png" alt="" className="wordmark-mark" />
-            <span>moku</span>
-          </button>
-          <nav className="masthead-nav" aria-label="Primary">
-            <button
-              type="button"
-              className={`nav-pill${tab === 'today' ? ' active' : ''}`}
-              onClick={() => setTab('today')}
-            >
-              {s.navToday}
+        <button className="wordmark" onClick={() => navigate('today')}>moku</button>
+        {IS_DEMO && <span className="demo-label" title={s.protoBanner}>{s.demo}</span>}
+        {tab !== 'settings' && profile && (
+          <div className="shortcuts">
+            <button disabled={updating} className="moon" aria-label={s.themeDark}
+              onClick={() => void quickChange({ theme: 'dark' })}><Moon /></button>
+            <button disabled={updating} className="sun" aria-label={s.themeLight}
+              onClick={() => void quickChange({ theme: 'light' })}><Sun /></button>
+            <button disabled={updating} onClick={() => void quickChange({ lang: uiLang === 'zh-TW' ? 'en' : 'zh-TW' })}>
+              {uiLang === 'zh-TW' ? 'English' : '繁體中文'}
             </button>
-            <button
-              type="button"
-              className={`nav-pill${tab === 'saved' ? ' active' : ''}`}
-              onClick={() => setTab('saved')}
-            >
-              {s.navSaved}
-            </button>
-            <button
-              type="button"
-              className={`nav-pill${tab === 'settings' ? ' active' : ''}`}
-              onClick={() => setTab('settings')}
-            >
-              {s.navSettings}
-            </button>
-          </nav>
-        </div>
+          </div>
+        )}
       </header>
+      {offline && <div className="offline-bar">{s.offlineNotice}</div>}
 
       <main className="main-col">
         {tab === 'today' && (
           <BriefView
+            key={brief?.date}
             brief={brief}
             lang={uiLang}
             loading={loadingBrief}
             error={briefError}
-            selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
             onRetry={() => void loadData(selectedDate || undefined)}
             onToggleRead={(a) => void handleToggleRead(a)}
@@ -476,38 +484,13 @@ export function App() {
         )}
       </main>
 
-      <nav className="bottom-nav" aria-label="Mobile navigation">
-        <button
-          type="button"
-          className={`bottom-nav-btn${tab === 'today' ? ' active' : ''}`}
-          onClick={() => setTab('today')}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M4 5h16M4 12h16M4 19h10" strokeLinecap="round" />
-          </svg>
-          <span>{s.navToday}</span>
-        </button>
-        <button
-          type="button"
-          className={`bottom-nav-btn${tab === 'saved' ? ' active' : ''}`}
-          onClick={() => setTab('saved')}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M6 4h12v16l-6-4-6 4V4z" strokeLinejoin="round" />
-          </svg>
-          <span>{s.navSaved}</span>
-        </button>
-        <button
-          type="button"
-          className={`bottom-nav-btn${tab === 'settings' ? ' active' : ''}`}
-          onClick={() => setTab('settings')}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" strokeLinecap="round" />
-          </svg>
-          <span>{s.navSettings}</span>
-        </button>
+      <nav className="bottom-nav" aria-label={s.navigation}>
+        {tabs.map(({ id, label, Icon }) => (
+          <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => navigate(id)}>
+            <Icon aria-hidden="true" />
+            {label}
+          </button>
+        ))}
       </nav>
 
       {toast && (

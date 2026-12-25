@@ -1,3 +1,4 @@
+import { Sky } from './WeatherCard'
 import { useState, type FormEvent } from 'react'
 import { IS_DEMO } from '../api'
 import { t } from '../i18n'
@@ -54,10 +55,8 @@ export function AuthView({
     <div className="auth-wrap">
       <div className="auth-card">
         <div className="auth-brand">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <img src="./icon-192.png" alt="moku" className="wordmark-mark" style={{ width: '2rem', height: '2rem', borderRadius: '0.5rem' }} />
-            <h1 className="auth-title">moku</h1>
-          </div>
+          <h1 className="wordmark">moku</h1>
+          {IS_DEMO && <span className="demo-label">{s.demo}</span>}
           <button
             type="button"
             className="ghost-btn"
@@ -66,16 +65,18 @@ export function AuthView({
             {lang === 'zh-TW' ? 'English' : '繁體中文'}
           </button>
         </div>
-        <p className="auth-sub">{s.tagline}</p>
+        <div className="auth-sub">
+          <h2>{s.tagline}</h2>
+          <Sky />
+        </div>
+        {IS_DEMO && <p className="info-msg">{s.protoBanner}</p>}
 
         {error && <div className="error-msg" role="alert">{error}</div>}
         {info && <div className="info-msg">{info}</div>}
 
         {pendingVerifyEmail ? (
           <div>
-            <h2 style={{ margin: '0 0 0.5rem', fontFamily: 'var(--serif)', fontSize: '1.3rem' }}>
-              {s.verifyTitle}
-            </h2>
+            <h2>{s.verifyTitle}</h2>
             <p style={{ margin: '0 0 1.1rem', color: 'var(--muted)' }}>
               {s.verifyBody(pendingVerifyEmail)}
             </p>
@@ -116,9 +117,7 @@ export function AuthView({
             )}
 
             {IS_DEMO && (
-              <p style={{ margin: '0 0 0.8rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
-                {s.demoOrCustom}
-              </p>
+              <p className="test-account">{s.demoOrCustom}</p>
             )}
 
             <form onSubmit={handleSubmit}>
@@ -140,6 +139,7 @@ export function AuthView({
                   type="password"
                   required
                   minLength={6}
+                  placeholder={mode === 'signup' ? (lang === 'en' ? 'At least 6 characters' : '至少 6 個字元') : undefined}
                   autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

@@ -91,9 +91,9 @@ export interface WeatherSummary {
 
 export interface WeatherAdvice {
   headline: string
-  wear: string[]
-  bring: string[]
-  comparison: string[]
+  wear: string[] | null
+  bring: string[] | null
+  comparison: string[] | null
 }
 
 export interface WeatherCardData {
