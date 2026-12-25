@@ -55,6 +55,66 @@ func TestParseRSS(t *testing.T) {
 	}
 }
 
+const rdfSample = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  xmlns="http://purl.org/rss/1.0/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel rdf:about="https://www.taipeitimes.com/">
+    <title>Taipei Times</title>
+    <link>https://www.taipeitimes.com/</link>
+    <description>News from Taiwan</description>
+    <items>
+      <rdf:Seq>
+        <rdf:li rdf:resource="https://www.taipeitimes.com/News/front/archives/2026/11/13/2003800001"/>
+        <rdf:li rdf:resource="https://www.taipeitimes.com/News/taiwan/archives/2026/11/13/2003800002"/>
+      </rdf:Seq>
+    </items>
+  </channel>
+  <item rdf:about="https://www.taipeitimes.com/News/front/archives/2026/11/13/2003800001">
+    <title>  Taiwan chipmakers expand capacity  </title>
+    <link>https://www.taipeitimes.com/News/front/archives/2026/11/13/2003800001</link>
+    <description><![CDATA[<p>New fab lines announced &amp; detailed.</p>]]></description>
+    <dc:date>2026-11-13T08:15:00+08:00</dc:date>
+  </item>
+  <item rdf:about="https://www.taipeitimes.com/News/taiwan/archives/2026/11/13/2003800002">
+    <title>Rail upgrade scheduled</title>
+    <link>https://www.taipeitimes.com/News/taiwan/archives/2026/11/13/2003800002</link>
+    <description>Service changes on the east coast line.</description>
+    <dc:date>2026-11-12T22:30:00Z</dc:date>
+  </item>
+</rdf:RDF>`
+
+func TestParseRDF(t *testing.T) {
+	es, err := Parse([]byte(rdfSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 2 {
+		t.Fatalf("got %d entries, want 2", len(es))
+	}
+	if es[0].Title != "Taiwan chipmakers expand capacity" {
+		t.Errorf("title = %q", es[0].Title)
+	}
+	if es[0].Link != "https://www.taipeitimes.com/News/front/archives/2026/11/13/2003800001" {
+		t.Errorf("link = %q", es[0].Link)
+	}
+	if es[0].Summary != "<p>New fab lines announced &amp; detailed.</p>" {
+		t.Errorf("summary = %q", es[0].Summary)
+	}
+	want0 := time.Date(2026, 11, 13, 0, 15, 0, 0, time.UTC)
+	if !es[0].Published.Equal(want0) {
+		t.Errorf("es[0].Published = %v, want %v", es[0].Published, want0)
+	}
+	if es[1].Summary != "Service changes on the east coast line." {
+		t.Errorf("es[1].Summary = %q", es[1].Summary)
+	}
+	want1 := time.Date(2026, 11, 12, 22, 30, 0, 0, time.UTC)
+	if !es[1].Published.Equal(want1) {
+		t.Errorf("es[1].Published = %v, want %v", es[1].Published, want1)
+	}
+}
+
 const atomSample = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title>
 <entry>

@@ -1,4 +1,4 @@
-// Package feed parses RSS 2.0 and Atom documents into plain entries.
+// Package feed parses RSS 2.0, RSS 1.0 (RDF), and Atom documents into plain entries.
 //
 // Feed content is written by third parties and is untrusted: every field is
 // returned as the raw string found in the document (descriptions may contain
@@ -28,8 +28,9 @@ type Entry struct {
 var ErrNoEntries = errors.New("feed: no entries")
 
 type document struct {
-	Items   []rssItem   `xml:"channel>item"`
-	Entries []atomEntry `xml:"entry"`
+	Items    []rssItem   `xml:"channel>item"`
+	RDFItems []rssItem   `xml:"item"`
+	Entries  []atomEntry `xml:"entry"`
 }
 
 type rssItem struct {
@@ -54,8 +55,8 @@ type atomLink struct {
 	Rel  string `xml:"rel,attr"`
 }
 
-// Parse decodes an RSS 2.0 or Atom document. The Go XML decoder does not
-// expand external entities, and the caller bounds the document size.
+// Parse decodes an RSS 2.0, RSS 1.0 (RDF), or Atom document. The Go XML decoder
+// does not expand external entities, and the caller bounds the document size.
 func Parse(data []byte) ([]Entry, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	dec.CharsetReader = charset.NewReaderLabel
@@ -65,7 +66,7 @@ func Parse(data []byte) ([]Entry, error) {
 	}
 
 	var out []Entry
-	for _, it := range d.Items {
+	for _, it := range append(d.Items, d.RDFItems...) {
 		out = append(out, Entry{
 			Title:     strings.TrimSpace(it.Title),
 			Link:      strings.TrimSpace(it.Link),

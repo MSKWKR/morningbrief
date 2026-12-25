@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"morningbrief/internal/fetch"
+	"moku/internal/fetch"
 )
 
 var now = time.Date(2026, 11, 12, 23, 0, 0, 0, time.UTC) // 07:00 in Taipei on the 13th
@@ -72,7 +72,7 @@ func TestHeadlinesWindowCapOrderDedupe(t *testing.T) {
 		),
 	}}
 	got, err := Headlines(context.Background(), f, []Source{
-		{"A", "https://a.example/feed", 2}, {"B", "https://b.example/feed", 5},
+		{Name: "A", URL: "https://a.example/feed", Max: 2}, {Name: "B", URL: "https://b.example/feed", Max: 5},
 	}, opts())
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestHeadlinesFutureDatedAndBadLinks(t *testing.T) {
 <item><title>Good</title><link>https://a.example/good</link><pubDate>` + now.Add(-time.Hour).Format(time.RFC1123Z) + `</pubDate></item>
 </channel></rss>`)
 	f := &fakeFetcher{docs: map[string][]byte{"https://a.example/feed": doc}}
-	got, err := Headlines(context.Background(), f, []Source{{"A", "https://a.example/feed", 10}}, opts())
+	got, err := Headlines(context.Background(), f, []Source{{Name: "A", URL: "https://a.example/feed", Max: 10}}, opts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestHeadlinesSanitizesHostileFeedText(t *testing.T) {
 		item{"Title" + hostile, "https://a.example/1",
 			"<p>Para one &amp; <b>two</b>.</p><script>evil()</script><p>" + strings.Repeat("word ", 200) + "</p>", time.Hour},
 	)}}
-	got, err := Headlines(context.Background(), f, []Source{{"A", "https://a.example/feed", 5}}, opts())
+	got, err := Headlines(context.Background(), f, []Source{{Name: "A", URL: "https://a.example/feed", Max: 5}}, opts())
 	if err != nil || len(got) != 1 {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -163,7 +163,7 @@ func TestHeadlinesPartialAndTotalFailure(t *testing.T) {
 		errs: map[string]error{"https://blocked.example/feed": statusErr},
 	}
 	got, err := Headlines(context.Background(), f, []Source{
-		{"Blocked", "https://blocked.example/feed", 3}, {"Ok", "https://ok.example/feed", 3},
+		{Name: "Blocked", URL: "https://blocked.example/feed", Max: 3}, {Name: "Ok", URL: "https://ok.example/feed", Max: 3},
 	}, o)
 	if err != nil || len(got) != 1 || got[0].Title != "Fine" {
 		t.Fatalf("partial failure: %v, %v", got, err)
@@ -174,7 +174,7 @@ func TestHeadlinesPartialAndTotalFailure(t *testing.T) {
 
 	// Every source failing is an error, so the caller can show a note.
 	f2 := &fakeFetcher{errs: map[string]error{"https://x.example/f": statusErr, "https://y.example/f": fetch.ErrDisallowedByRobots}}
-	_, err = Headlines(context.Background(), f2, []Source{{"X", "https://x.example/f", 1}, {"Y", "https://y.example/f", 1}}, o)
+	_, err = Headlines(context.Background(), f2, []Source{{Name: "X", URL: "https://x.example/f", Max: 1}, {Name: "Y", URL: "https://y.example/f", Max: 1}}, o)
 	var ue *UnavailableError
 	if !errors.As(err, &ue) {
 		t.Fatalf("err = %v, want UnavailableError", err)
@@ -182,13 +182,13 @@ func TestHeadlinesPartialAndTotalFailure(t *testing.T) {
 
 	// A source that parses to nothing counts as failed, and garbage is not a feed.
 	f3 := &fakeFetcher{docs: map[string][]byte{"https://x.example/f": []byte("<html>not a feed</html>")}}
-	if _, err := Headlines(context.Background(), f3, []Source{{"X", "https://x.example/f", 1}}, o); err == nil {
+	if _, err := Headlines(context.Background(), f3, []Source{{Name: "X", URL: "https://x.example/f", Max: 1}}, o); err == nil {
 		t.Error("garbage document should not count as a working feed")
 	}
 
 	// A working feed with nothing new is fine: empty result, no error.
 	f4 := &fakeFetcher{docs: map[string][]byte{"https://x.example/f": rss(item{"Old", "https://x.example/1", "d", 48 * time.Hour})}}
-	got, err = Headlines(context.Background(), f4, []Source{{"X", "https://x.example/f", 3}}, o)
+	got, err = Headlines(context.Background(), f4, []Source{{Name: "X", URL: "https://x.example/f", Max: 3}}, o)
 	if err != nil || len(got) != 0 {
 		t.Errorf("quiet feed: %v, %v", got, err)
 	}
@@ -198,7 +198,7 @@ func TestHeadlinesStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.example/f": rss(item{"A", "https://x.example/1", "d", time.Hour})}}
-	if _, err := Headlines(ctx, f, []Source{{"X", "https://x.example/f", 1}}, opts()); err == nil {
+	if _, err := Headlines(ctx, f, []Source{{Name: "X", URL: "https://x.example/f", Max: 1}}, opts()); err == nil {
 		t.Error("expected an error when the context is already cancelled")
 	}
 }

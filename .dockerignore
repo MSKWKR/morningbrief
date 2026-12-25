@@ -1,7 +1,13 @@
 .git
+data
+web/node_modules
+web/dist
+web/dist-demo
+*.db
+*.db-wal
+*.db-shm
 .env
-.env.example
-data/
+truenas.local.yaml
 testdata/
-/morningbrief
+trivy-report.html
 README.md

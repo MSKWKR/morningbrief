@@ -1,8 +1,17 @@
 .env
 !.env.example
+/moku
 /morningbrief
 /data/
+*.db
+*.db-wal
+*.db-shm
 *.test
 .DS_Store
+truenas.local.yaml
+# Built frontend assets & dependencies
+web/node_modules/
+web/dist/
+web/dist-demo/
 # Written by deploy/scan.sh
 trivy-report.html
