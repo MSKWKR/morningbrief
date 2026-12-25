@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { applyAppearance, settingsFor } from '../preferences'
 import { useEffect, useState } from 'react'
 import { IS_DEMO } from '../api'
 import { t } from '../i18n'
@@ -31,18 +33,8 @@ export function SettingsView({
   onTestPush,
   onSignOut,
 }: SettingsViewProps) {
-  const [draft, setDraft] = useState<SettingsUpdate>({
-    display_name: profile.display_name,
-    lang: profile.lang,
-    text_size: profile.text_size,
-    theme: profile.theme,
-    brief_length: profile.brief_length,
-    weather_enabled: profile.weather_enabled,
-    weather_places: profile.weather_places.length > 0 ? profile.weather_places : [{ city: '臺北市', district: '內湖區' }],
-    push_enabled: profile.push_enabled,
-    push_time: profile.push_time || '07:00',
-    topics: [...profile.topics],
-  })
+  const [draft, setDraft] = useState(() => settingsFor(profile))
+  const [saveError, setSaveError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
   const [deviceSubscribed, setDeviceSubscribed] = useState(IS_DEMO && profile.push_devices > 0)
@@ -59,33 +51,20 @@ export function SettingsView({
 
   const s = t(draft.lang)
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify({
-    display_name: profile.display_name,
-    lang: profile.lang,
-    text_size: profile.text_size,
-    theme: profile.theme,
-    brief_length: profile.brief_length,
-    weather_enabled: profile.weather_enabled,
-    weather_places: profile.weather_places,
-    push_enabled: profile.push_enabled,
-    push_time: profile.push_time,
-    topics: profile.topics,
-  })
+  const dirty = JSON.stringify(draft) !== JSON.stringify(settingsFor(profile))
 
-  // Apply text size & theme live while previewing settings
   useEffect(() => {
-    document.documentElement.dataset.size = String(draft.text_size)
-    if (draft.theme === 'auto') {
-      delete document.documentElement.dataset.theme
-    } else {
-      document.documentElement.dataset.theme = draft.theme
-    }
-  }, [draft.text_size, draft.theme])
+    applyAppearance(draft)
+    return () => applyAppearance(profile)
+  }, [draft, profile])
 
   const handleSave = async () => {
     setSaving(true)
+    setSaveError(false)
     try {
       await onSave(draft)
+    } catch {
+      setSaveError(true)
     } finally {
       setSaving(false)
     }
@@ -178,7 +157,7 @@ export function SettingsView({
   }
 
   return (
-    <div>
+    <div className="settings" lang={draft.lang}>
       <header className="edition-header">
         <h1 className="edition-date">{s.settingsTitle}</h1>
       </header>
@@ -190,7 +169,7 @@ export function SettingsView({
             <button
               key={l}
               type="button"
-              className={`seg-btn${draft.lang === l ? ' active' : ''}`}
+              className="seg-btn" aria-pressed={draft.lang === l}
               onClick={() => setDraft({ ...draft, lang: l })}
             >
               {l === 'zh-TW' ? '繁體中文' : 'English'}
@@ -208,7 +187,7 @@ export function SettingsView({
               <button
                 key={sz}
                 type="button"
-                className={`seg-btn${draft.text_size === sz ? ' active' : ''}`}
+                className="seg-btn" aria-pressed={draft.text_size === sz}
                 onClick={() => setDraft({ ...draft, text_size: sz })}
               >
                 {sz === 1 ? s.size1 : sz === 2 ? s.size2 : s.size3}
@@ -224,7 +203,7 @@ export function SettingsView({
               <button
                 key={th}
                 type="button"
-                className={`seg-btn${draft.theme === th ? ' active' : ''}`}
+                className="seg-btn" aria-pressed={draft.theme === th}
                 onClick={() => setDraft({ ...draft, theme: th })}
               >
                 {th === 'auto' ? s.themeAuto : th === 'light' ? s.themeLight : s.themeDark}
@@ -240,7 +219,7 @@ export function SettingsView({
               <button
                 key={len}
                 type="button"
-                className={`seg-btn${draft.brief_length === len ? ' active' : ''}`}
+                className="seg-btn" aria-pressed={draft.brief_length === len}
                 onClick={() => setDraft({ ...draft, brief_length: len })}
               >
                 {len === 'compact' ? s.lengthCompact : len === 'standard' ? s.lengthStandard : s.lengthDeep}
@@ -257,7 +236,11 @@ export function SettingsView({
           <input
             type="checkbox"
             checked={draft.weather_enabled}
-            onChange={(e) => setDraft({ ...draft, weather_enabled: e.target.checked })}
+            onChange={(e) => setDraft({
+              ...draft,
+              weather_enabled: e.target.checked,
+              weather_places: draft.weather_places.length ? draft.weather_places : [{ city: '臺北市', district: '內湖區' }],
+            })}
           />
         </label>
 
@@ -296,8 +279,9 @@ export function SettingsView({
                     className="ghost-btn"
                     disabled={draft.weather_places.length <= 1}
                     onClick={() => removePlace(idx)}
+                    aria-label={s.removeDistrict}
                   >
-                    {s.removeDistrict}
+                    <X />
                   </button>
                 </div>
               )
@@ -343,16 +327,18 @@ export function SettingsView({
                     className="ghost-btn"
                     disabled={idx <= 0}
                     onClick={() => moveTopic(topic.id, -1)}
+                    aria-label={s.moveUp}
                   >
-                    {s.moveUp}
+                    <ChevronUp />
                   </button>
                   <button
                     type="button"
                     className="ghost-btn"
                     disabled={idx >= draft.topics.length - 1}
                     onClick={() => moveTopic(topic.id, 1)}
+                    aria-label={s.moveDown}
                   >
-                    {s.moveDown}
+                    <ChevronDown />
                   </button>
                 </div>
               )}
@@ -436,8 +422,8 @@ export function SettingsView({
 
       {dirty && (
         <div className="save-bar">
-          <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>
-            {draft.lang === 'zh-TW' ? '您有未儲存的變更' : 'Unsaved changes'}
+          <span role={saveError ? 'alert' : undefined}>
+            {saveError ? s.saveError : draft.lang === 'zh-TW' ? '您有未儲存的變更' : 'Unsaved changes'}
           </span>
           <button type="button" className="primary-btn" disabled={saving} onClick={() => void handleSave()}>
             {saving ? s.saving : s.saveSettings}

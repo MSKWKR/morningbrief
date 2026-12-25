@@ -1,33 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="moku">
-  <!-- Full-bleed morning celadon ground (clips cleanly to iOS/Android squircle) -->
-  <rect width="512" height="512" fill="#cfe3dc"/>
-
-  <!-- Warm rising morning sun peeking behind the folded paper -->
-  <circle cx="348" cy="146" r="68" fill="#f4a236"/>
-  <!-- Soft morning cloud overlapping lower-right of sun -->
-  <path d="M326 198h82a24 24 0 000-48h-8a32 32 0 00-60-8 24 24 0 00-14 56z" fill="#fffaf0"/>
-
-  <!-- Folded back page of the morning paper -->
-  <rect x="136" y="136" width="244" height="284" rx="28" fill="#dce8e3" stroke="#1f4238" stroke-width="16"/>
-
-  <!-- Front folded broadsheet page -->
-  <rect x="96" y="168" width="248" height="252" rx="28" fill="#fffaf0" stroke="#1f4238" stroke-width="16"/>
-
-  <!-- Masthead bar inside paper -->
-  <rect x="132" y="206" width="176" height="32" rx="12" fill="#2c5e4f"/>
-
-  <!-- Lead photo block + editorial columns -->
-  <rect x="132" y="260" width="76" height="68" rx="12" fill="#5da08c"/>
-  <rect x="224" y="264" width="84" height="18" rx="9" fill="#1f4238"/>
-  <rect x="224" y="298" width="68" height="18" rx="9" fill="#6f877f"/>
-
-  <!-- Bottom text rules -->
-  <rect x="132" y="348" width="176" height="18" rx="9" fill="#1f4238"/>
-  <rect x="132" y="380" width="128" height="16" rx="8" fill="#6f877f"/>
-
-  <!-- Steaming morning cup tucked in the bottom-right foreground -->
-  <path d="M358 294c0-14 14-14 14-28M392 294c0-14 14-14 14-28" fill="none" stroke="#1f4238" stroke-width="12" stroke-linecap="round"/>
-  <path d="M424 334h16a24 24 0 010 48h-16" fill="none" stroke="#1f4238" stroke-width="16" stroke-linecap="round"/>
-  <path d="M320 318h108v66a48 48 0 01-48 48h-12a48 48 0 01-48-48v-66z" fill="#1f4238"/>
-  <rect x="342" y="342" width="64" height="16" rx="8" fill="#f4a236"/>
+<svg viewBox="-27 -51 210 210" fill="none" stroke="#132f49" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" color="#132f49" aria-label="moku">
+<rect x="-27" y="-51" width="210" height="210" fill="#a9dfff" stroke="none"/>
+<g transform="translate(100 49)">
+  <path stroke="currentColor" transform="rotate(0)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(30)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(60)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(90)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(120)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(150)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(180)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(210)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(240)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(270)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(300)" d="M0 -39v-8"/>
+  <path stroke="currentColor" transform="rotate(330)" d="M0 -39v-8"/>
+  <circle r="31" fill="#ffbf32"/>
+  <path d="M-9 -6v4M9 -6v4M-5 6q5 6 10 0" stroke-width="3.6"/>
+</g>
+<g transform="translate(4 8)">
+  <path d="M26 96C1 96 0 62 24 59a29 29 0 0 1 56-1c30-5 33 38 7 38Z" fill="white"/>
+  <path d="M43 67v4m19-4v4m-15 7q5 5 10 0" stroke-width="3.6"/>
+</g>
 </svg>

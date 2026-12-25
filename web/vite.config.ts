@@ -60,8 +60,8 @@ export default defineConfig(({ mode }) => {
           start_url: isDemo ? './' : '/',
           display: 'standalone',
           orientation: 'portrait',
-          theme_color: '#2C5E4F',
-          background_color: '#F7F8F6',
+          theme_color: '#a9dfff',
+          background_color: '#ffffff',
           icons: [
             { src: 'icon-180.png', sizes: '180x180', type: 'image/png' },
             { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
@@ -69,7 +69,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         injectManifest: {
-          globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2}'],
         },
       }),
     ],

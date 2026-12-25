@@ -466,7 +466,7 @@ function defaultDemoState(): DemoState {
           weather_places: [{ city: '臺北市', district: '大安區' }],
           push_enabled: true,
           push_time: '07:00',
-          topics: ['cyber', 'tech', 'business', 'taiwan', 'science'],
+          topics: ['taiwan', 'world', 'tech', 'business', 'cyber'],
           push_devices: 1,
         },
         reads: {},
@@ -476,23 +476,28 @@ function defaultDemoState(): DemoState {
   }
 }
 
-function loadState(): DemoState {
+// Storage can be unavailable in private browsing or an embedded preview.
+let temporaryState: DemoState | null = null
+
+function readState(): DemoState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) return JSON.parse(raw) as DemoState
   } catch {
     // ignore storage errors
   }
-  const init = defaultDemoState()
-  saveState(init)
-  return init
+  return temporaryState
+}
+
+function loadState(): DemoState {
+  return readState() ?? defaultDemoState()
 }
 
 function saveState(s: DemoState) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
   } catch {
-    // ignore storage errors
+    temporaryState = s
   }
 }
 
@@ -579,6 +584,14 @@ export const demoBackend = {
       topics: DEMO_TOPICS,
       cities: DEMO_CITIES,
     }
+  },
+
+  // Open the sample paper on first visit only. Respect sign-out on later visits.
+  initialSession(lang: Lang) {
+    if (!readState()) {
+      return this.signInPreset(lang === 'en' ? 'demo-en' : 'demo-zh')
+    }
+    return this.getCurrentSession()
   },
 
   getCurrentSession(): { uid: string; email: string; verified: boolean } | null {
