@@ -3,11 +3,17 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"moku/internal/auth"
@@ -15,6 +21,18 @@ import (
 	"moku/internal/push"
 	"moku/internal/weather"
 )
+
+func makeValidPushKeys(t *testing.T) (string, string) {
+	t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSecret := make([]byte, 16)
+	_, _ = rand.Read(authSecret)
+	return base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
+		base64.RawURLEncoding.EncodeToString(authSecret)
+}
 
 type fakeVerifier struct {
 	tokens map[string]auth.Identity
@@ -140,7 +158,8 @@ func TestServerMultiUserIsolationAndAuth(t *testing.T) {
 
 	// Push subscribe accepts standard browser PushSubscription.toJSON() (with expirationTime: null)
 	// and automatically turns push_enabled on for the user.
-	subPayload := `{"endpoint":"https://web.push.apple.com/Q123","expirationTime":null,"keys":{"p256dh":"BOrTestKey","auth":"AuthSecret"}}`
+	p256dh, authKey := makeValidPushKeys(t)
+	subPayload := fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/Q123","expirationTime":null,"keys":{"p256dh":%q,"auth":%q}}`, p256dh, authKey)
 	req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(subPayload))
 	req.Header.Set("Authorization", "Bearer tok-bob")
 	rec = httptest.NewRecorder()
@@ -171,5 +190,173 @@ func TestServerMultiUserIsolationAndAuth(t *testing.T) {
 	}
 	if bobAfterUnsub.PushEnabled || bobAfterUnsub.PushDevices != 0 {
 		t.Fatalf("after unsubscribe: push_enabled=%v push_devices=%d, want false/0", bobAfterUnsub.PushEnabled, bobAfterUnsub.PushDevices)
+	}
+}
+
+func TestServerSecurityHardening(t *testing.T) {
+	store, err := db.Open(filepath.Join(t.TempDir(), "moku.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	keys, err := push.GenerateKeys("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staticFS := fstest.MapFS{
+		"index.html":        {Data: []byte("<html>moku</html>")},
+		"assets/app-123.js": {Data: []byte("console.log('ok')")},
+	}
+
+	srv := New(Config{
+		Store: store,
+		Verifier: fakeVerifier{
+			tokens: map[string]auth.Identity{
+				"tok-alice": {UID: "uid-a", Email: "alice@example.com", EmailVerified: true, Name: "Alice"},
+			},
+		},
+		Push:     push.NewSender(keys),
+		StaticFS: staticFS,
+		Logf:     func(string, ...any) {},
+	})
+
+	// 1. Security headers + conditional HSTS + no-store on authenticated API.
+	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/me = %d", rec.Code)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("missing frame-ancestors in CSP: %q", csp)
+	}
+	if rec.Header().Get("Permissions-Policy") == "" {
+		t.Fatal("missing Permissions-Policy header")
+	}
+	if rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Fatal("missing HSTS header on HTTPS request")
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", cc)
+	}
+	if vary := rec.Header().Get("Vary"); vary != "Authorization" {
+		t.Fatalf("Vary = %q, want Authorization", vary)
+	}
+
+	// 2. /assets/ directory listing must return 404, while real asset succeeds.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/assets/ = %d, want 404", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app-123.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/assets/app-123.js = %d, want 200", rec.Code)
+	}
+
+	// 3. Origin header with invalid scheme rejected on POST.
+	req = httptest.NewRequest(http.MethodPost, "/api/push/test", nil)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	req.Header.Set("Origin", "null")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Origin: null = %d, want 403", rec.Code)
+	}
+
+	// 4. Push subscribe rejects SSRF endpoints, malformed keys, and enforces device cap.
+	p256dh, authKey := makeValidPushKeys(t)
+	badEndpoints := []string{
+		"https://127.0.0.1/push",
+		"https://evil.example.com/push",
+		"https://fcm.googleapis.com:8443/fcm/send/x",
+	}
+	for _, ep := range badEndpoints {
+		body := fmt.Sprintf(`{"endpoint":%q,"keys":{"p256dh":%q,"auth":%q}}`, ep, p256dh, authKey)
+		req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("endpoint %q = %d, want 400", ep, rec.Code)
+		}
+	}
+
+	// Malformed keys rejected.
+	req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe",
+		bytes.NewBufferString(`{"endpoint":"https://web.push.apple.com/Q1","keys":{"p256dh":"bad","auth":"bad"}}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad keys = %d, want 400", rec.Code)
+	}
+
+	// Device cap enforced (maxPushSubsPerUser = 10).
+	for i := range maxPushSubsPerUser {
+		body := fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/dev-%d","keys":{"p256dh":%q,"auth":%q}}`, i, p256dh, authKey)
+		req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("device %d subscribe = %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	// Updating an existing endpoint still works at the cap.
+	body := fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/dev-0","keys":{"p256dh":%q,"auth":%q}}`, p256dh, authKey)
+	req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("updating existing device at cap = %d, want 200", rec.Code)
+	}
+	// Adding an 11th distinct device fails.
+	body = fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/dev-overflow","keys":{"p256dh":%q,"auth":%q}}`, p256dh, authKey)
+	req = httptest.NewRequest(http.MethodPost, "/api/push/subscribe", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("11th device subscribe = %d, want 400", rec.Code)
+	}
+
+	// 5. POST /api/push/test is rate-limited per UID.
+	now := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	srv.nowFunc = func() time.Time { return now }
+	// First call passes rate limit (fails with 400 no_devices for uid-b since bob has none).
+	srv.cfg.Verifier = fakeVerifier{
+		tokens: map[string]auth.Identity{
+			"tok-bob": {UID: "uid-b", Email: "bob@example.com", EmailVerified: true, Name: "Bob"},
+		},
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/push/test", nil)
+	req.Header.Set("Authorization", "Bearer tok-bob")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("first push test (no devices) = %d, want 400", rec.Code)
+	}
+	// Immediate second call is rate-limited.
+	req = httptest.NewRequest(http.MethodPost, "/api/push/test", nil)
+	req.Header.Set("Authorization", "Bearer tok-bob")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second rapid push test = %d, want 429", rec.Code)
+	}
+	// After cooldown elapses, allowed again.
+	now = now.Add(pushTestCooldown + time.Second)
+	req = httptest.NewRequest(http.MethodPost, "/api/push/test", nil)
+	req.Header.Set("Authorization", "Bearer tok-bob")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("post-cooldown push test = %d, want 400", rec.Code)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"moku/internal/advice"
@@ -30,6 +31,7 @@ type Scheduler struct {
 
 	lastFetchDate string
 	lastPruneDate string
+	pushInFlight  atomic.Bool
 }
 
 // Run blocks until ctx is cancelled, ticking on every Asia/Taipei minute.
@@ -92,8 +94,13 @@ func (s *Scheduler) tick(ctx context.Context, now time.Time, logf func(string, .
 		}()
 	}
 
-	if s.Push != nil {
-		s.sendDueNotifications(ctx, today, hhmm, logf)
+	if s.Push != nil && s.pushInFlight.CompareAndSwap(false, true) {
+		go func() {
+			defer s.pushInFlight.Store(false)
+			pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			s.sendDueNotifications(pctx, today, hhmm, logf)
+		}()
 	}
 }
 
@@ -113,14 +120,19 @@ func (s *Scheduler) sendDueNotifications(ctx context.Context, today, hhmm string
 			continue
 		}
 		for _, sub := range subs {
+			if ctx.Err() != nil {
+				return
+			}
 			if sub.LastSentDate == today {
 				continue
 			}
-			err := s.Push.Send(ctx, push.Subscription{
+			sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := s.Push.Send(sctx, push.Subscription{
 				Endpoint: sub.Endpoint,
 				P256dh:   sub.P256dh,
 				Auth:     sub.Auth,
 			}, payload)
+			cancel()
 			if errors.Is(err, push.ErrSubscriptionGone) {
 				_ = s.Store.DeletePushSubscriptionByEndpoint(ctx, sub.Endpoint)
 				logf("scheduler: removed expired push subscription for %s", u.UID)

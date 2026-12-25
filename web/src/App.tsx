@@ -251,9 +251,30 @@ export function App() {
     if (IS_DEMO) {
       demoBackend.signOut()
       setDemoSession(null)
-    } else if (fbAuth) {
-      await firebaseSignOut(fbAuth)
+    } else {
+      // Clear cached API responses so a subsequent user on a shared device never sees stale data.
+      if (typeof caches !== 'undefined') {
+        await caches.delete('moku-api-cache').catch(() => {})
+      }
+      // Best-effort unsubscribe Web Push while we still hold a valid auth token.
+      if (fbUser) {
+        try {
+          const endpoint = await unsubscribeBrowserPush()
+          if (endpoint) {
+            const token = await fbUser.getIdToken()
+            await api.unsubscribePush(token, endpoint)
+          }
+        } catch {
+          // Never block sign-out on push cleanup failure.
+        }
+      }
+      if (fbAuth) {
+        await firebaseSignOut(fbAuth)
+      }
     }
+    setProfile(null)
+    setBrief(null)
+    setBookmarks([])
     setTab('today')
     setSelectedDate('')
     window.scrollTo(0, 0)

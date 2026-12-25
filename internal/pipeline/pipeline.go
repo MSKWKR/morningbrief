@@ -23,6 +23,7 @@ import (
 	"moku/internal/db"
 	"moku/internal/digest"
 	"moku/internal/hn"
+	"moku/internal/sanitize"
 	"moku/internal/summarize"
 	"moku/internal/weather"
 )
@@ -367,9 +368,13 @@ func (r *Runner) fetchHN(ctx context.Context, now time.Time, logf func(string, .
 	}
 	var out []db.Article
 	for _, it := range items {
+		title := sanitize.OneLine(it.Title, 200)
+		if title == "" {
+			continue
+		}
 		out = append(out, db.Article{
 			SourceName:  "Hacker News",
-			Title:       it.Title,
+			Title:       title,
 			URL:         it.URL,
 			PublishedAt: time.Unix(it.Time, 0).UTC(),
 		})

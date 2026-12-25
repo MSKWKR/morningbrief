@@ -32,10 +32,18 @@ func (f *stubFetcher) Text(_ context.Context, u string) (string, error) {
 	return "", fetch.ErrDisallowedByRobots
 }
 
-type stubHN struct{}
+type stubHN struct {
+	ids   []int
+	items map[int]hn.Item
+}
 
-func (stubHN) TopStoryIDs(_ context.Context) ([]int, error) { return nil, nil }
-func (stubHN) Item(_ context.Context, _ int) (hn.Item, error) { return hn.Item{}, nil }
+func (s stubHN) TopStoryIDs(_ context.Context) ([]int, error) { return s.ids, nil }
+func (s stubHN) Item(_ context.Context, id int) (hn.Item, error) {
+	if it, ok := s.items[id]; ok {
+		return it, nil
+	}
+	return hn.Item{}, fmt.Errorf("not found %d", id)
+}
 
 type stubSummarizer struct {
 	calls []string
@@ -121,5 +129,31 @@ func TestPipelineOnlyFetchesSubscribedTopicsAndRespectsLimit(t *testing.T) {
 	}
 	if len(sum.calls) != prevCalls || res2.Summaries != 0 {
 		t.Fatalf("expected cached summaries on re-run, got calls=%d new=%d", len(sum.calls), res2.Summaries)
+	}
+}
+
+func TestFetchHNSanitizesTitles(t *testing.T) {
+	now := time.Date(2026, 12, 25, 6, 0, 0, 0, time.UTC)
+	r := &Runner{
+		HN: stubHN{
+			ids: []int{1},
+			items: map[int]hn.Item{
+				1: {
+					ID:    1,
+					Type:  "story",
+					Title: "Show HN:\u200b <script>alert(1)</script>\nNew\tTool",
+					URL:   "https://example.com/tool",
+					Score: 100,
+					Time:  now.Add(-time.Hour).Unix(),
+				},
+			},
+		},
+	}
+	arts := r.fetchHN(context.Background(), now, func(string, ...any) {})
+	if len(arts) != 1 {
+		t.Fatalf("got %d articles, want 1", len(arts))
+	}
+	if got := arts[0].Title; got != "Show HN: scriptalert(1)/script New Tool" {
+		t.Fatalf("unsanitized HN title: %q", got)
 	}
 }

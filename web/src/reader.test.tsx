@@ -123,4 +123,40 @@ describe('reading a morning edition', () => {
     expect(container.textContent).toContain('Send test notification')
     expect(container.querySelector('.save-bar')).toBeNull()
   })
+
+  it('strips non-http(s) hrefs from stories as defense in depth', () => {
+    demoBackend.initialSession('en')
+    const brief = demoBackend.getBrief()
+    const badBrief = {
+      ...brief,
+      sections: [
+        {
+          ...brief.sections[0],
+          items: [
+            { ...brief.sections[0].items[0], url: 'javascript:alert(1)' },
+            { ...brief.sections[0].items[0], id: 9999, url: 'https://example.com/ok' },
+          ],
+        },
+      ],
+    }
+    act(() =>
+      root.render(
+        <BriefView
+          brief={badBrief}
+          loading={false}
+          lang="en"
+          error={null}
+          onSelectDate={vi.fn()}
+          onRetry={vi.fn()}
+          onOpenArticle={vi.fn()}
+          onToggleRead={vi.fn()}
+          onToggleBookmark={vi.fn()}
+        />,
+      ),
+    )
+    const links = container.querySelectorAll<HTMLAnchorElement>('.story a')
+    expect(links).toHaveLength(2)
+    expect(links[0].getAttribute('href')).toBeNull()
+    expect(links[1].getAttribute('href')).toBe('https://example.com/ok')
+  })
 })

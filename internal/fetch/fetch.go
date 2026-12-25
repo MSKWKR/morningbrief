@@ -18,7 +18,6 @@ import (
 	"time"
 
 	readability "codeberg.org/readeck/go-readability/v2"
-	"github.com/temoto/robotstxt"
 	"golang.org/x/net/html/charset"
 )
 
@@ -58,7 +57,8 @@ type Fetcher struct {
 	client     *http.Client
 
 	mu     sync.Mutex
-	robots map[string]*robotstxt.RobotsData
+	robots map[string]robotsEntry
+	now    func() time.Time
 }
 
 // New builds a Fetcher with safe defaults.
@@ -67,7 +67,8 @@ func New(opts ...Option) *Fetcher {
 		policy:     defaultDialPolicy,
 		retryDelay: 10 * time.Second,
 		timeout:    30 * time.Second,
-		robots:     map[string]*robotstxt.RobotsData{},
+		robots:     map[string]robotsEntry{},
+		now:        time.Now,
 	}
 	for _, o := range opts {
 		o(f)
@@ -76,7 +77,7 @@ func New(opts ...Option) *Fetcher {
 		// Proxy must stay nil: with an env proxy the dial goes to the proxy
 		// and the destination would never be checked.
 		Proxy:                  nil,
-		DialContext:            newDialer(f.policy).DialContext,
+		DialContext:            NewDialer(f.policy).DialContext,
 		TLSHandshakeTimeout:    10 * time.Second,
 		ResponseHeaderTimeout:  15 * time.Second,
 		MaxResponseHeaderBytes: 64 << 10,

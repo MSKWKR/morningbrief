@@ -311,3 +311,10 @@ func TestLooksOld(t *testing.T) {
 		}
 	}
 }
+
+func TestQualifiesRejectsOversizedURL(t *testing.T) {
+	longURL := "https://example.com/" + strings.Repeat("a", maxURLBytes)
+	if Qualifies(Item{Type: "story", Title: "Title", URL: longURL}) {
+		t.Fatal("expected oversized URL to be rejected")
+	}
+}

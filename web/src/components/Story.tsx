@@ -11,6 +11,11 @@ interface StoryProps {
   onOpen?: () => void
 }
 
+function safeExternalHref(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined
+}
+
 export function Story({ story, lang, topic, onSave, onRead, onOpen }: StoryProps) {
   const s = t(lang)
   const article = 'id' in story ? story : null
@@ -18,6 +23,7 @@ export function Story({ story, lang, topic, onSave, onRead, onOpen }: StoryProps
   const readLabel = article?.is_read ? s.markUnread : s.markRead
   const saveLabel = saved ? s.removeSaved : s.save
   const time = article ? formatTimeAgo(article.published_at, lang) : formatBriefDate(story.brief_date, lang)
+  const href = safeExternalHref(story.url)
   return (
     <li className={article?.is_read ? 'story is-read' : 'story'}>
       <div className="byline">
@@ -36,7 +42,7 @@ export function Story({ story, lang, topic, onSave, onRead, onOpen }: StoryProps
           <Bookmark fill={saved ? 'currentColor' : 'none'} />
         </button>
       </div>
-      <a href={story.url} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
+      <a href={href} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
         <h2>{story.title}</h2>
         {story.summary && <p>{story.summary}</p>}
       </a>
