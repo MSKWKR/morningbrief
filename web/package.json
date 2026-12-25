@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=24.12"
   },
   "scripts": {
     "dev": "vite",
@@ -19,9 +19,7 @@
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "workbox-precaching": "^7.4.1",
-    "workbox-routing": "^7.4.1",
-    "workbox-strategies": "^7.4.1"
+    "workbox-precaching": "^7.4.1"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

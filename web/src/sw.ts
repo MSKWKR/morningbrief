@@ -1,7 +1,5 @@
 /// <reference lib="webworker" />
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
-import { registerRoute } from 'workbox-routing'
-import { NetworkFirst } from 'workbox-strategies'
 
 declare let self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>
@@ -10,14 +8,14 @@ declare let self: ServiceWorkerGlobalScope & {
 cleanupOutdatedCaches()
 precacheAndRoute(self.__WB_MANIFEST)
 
-// Cache brief API responses for offline morning reading.
-registerRoute(
-  ({ url }) => url.pathname.startsWith('/api/brief') || url.pathname === '/api/me',
-  new NetworkFirst({
-    cacheName: 'moku-api-cache',
-    networkTimeoutSeconds: 4,
-  }),
-)
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting())
+})
+
+// Remove the authenticated responses written by older service workers.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.delete('moku-api-cache').then(() => self.clients.claim()))
+})
 
 interface PushData {
   title?: string

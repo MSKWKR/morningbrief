@@ -2,7 +2,10 @@ package db
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -139,6 +142,18 @@ func TestMultiUserIsolationAndBookmarksSurvivePrune(t *testing.T) {
 	backupPath := filepath.Join(t.TempDir(), "backup.db")
 	if err := s.BackupTo(ctx, backupPath); err != nil {
 		t.Fatalf("backup failed: %v", err)
+	}
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("backup is accessible to other users: %v", info.Mode())
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.BackupTo(canceled, backupPath); !errors.Is(err, context.Canceled) {
+		t.Fatalf("backup with canceled context: %v", err)
 	}
 	bStore, err := Open(backupPath)
 	if err != nil {

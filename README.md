@@ -17,12 +17,12 @@ Every morning at **06:00 (Asia/Taipei)**, `moku` gathers CWA (中央氣象署) w
 
 | Path | Role |
 |---|---|
-| `cmd/moku/` | Single static Go binary (`serve`, `fetch-now`, `backup`) |
+| `cmd/moku/` | Single static Go binary (`serve`, `fetch-now`, `backup`, `healthcheck`) |
 | `internal/cwa`, `weather`, `advice` | CWA 3-day township forecast, 368 Taiwan districts, EN/繁體中文 clothing advice |
 | `internal/catalog`, `feed`, `fetch`, `digest`, `hn`, `sanitize`, `summarize` | Vetted topic catalog, RSS 2.0/1.0-RDF/Atom parser, SSRF + `robots.txt` fetcher, prompt-injection-hardened Claude Haiku client |
 | `internal/db`, `auth`, `push`, `pipeline`, `scheduler`, `server` | Pure-Go SQLite (WAL), Firebase RS256 ID token verifier, VAPID Web Push, 06:00 batch runner, minute-tick scheduler, HTTP API |
-| `web/` | Vite + React + TypeScript PWA (`vite-plugin-pwa` `injectManifest` custom service worker for offline cache + Web Push) |
-| `truenas.yaml`, `compose.yaml`, `Dockerfile` | Hardened non-root (`10001:10001`), read-only container deployment with nightly SQLite backup and Tailscale Serve sidecar |
+| `web/` | Vite + React + TypeScript PWA with a service worker for app assets and Web Push. Loading a brief or profile requires a connection. |
+| `truenas.yaml`, `compose.yaml`, `Dockerfile` | Non-root (`10001:10001`), read-only container deployment with nightly SQLite backup and a Tailscale Serve sidecar. The Moku image contains the static app, web assets, and TLS certificates. |
 
 ## Setup
 
@@ -43,7 +43,9 @@ chown 10001:10001 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
 chmod 700 /mnt/<pool>/apps/moku/db /mnt/<pool>/apps/moku/backups
 ```
 
-Copy `truenas.yaml.example` to `truenas.yaml` (gitignored), fill in all `FILL_IN` values, then install via TrueNAS **Apps → Discover Apps → Install via YAML**.
+Copy `truenas.yaml.example` to `truenas.yaml` (gitignored). Use the full image reference from the successful publish run’s **TrueNAS image** summary and fill in the remaining placeholders. Install via TrueNAS **Apps → Discover Apps → Install via YAML**. For upgrades, set both the `moku` and `backup` services to the same new image reference. The example uses a YAML alias to keep them in sync.
+
+Moku writes new SQLite backups with owner-only file permissions. Backups include the VAPID signing key if Moku generated and stored it in the database. Encrypt copies before moving them off the pool. For a new installation, set `MOKU_VAPID_PUBLIC_KEY` and `MOKU_VAPID_PRIVATE_KEY` together to supply the signing key outside SQLite. Existing databases and backups can still contain an earlier stored key. Changing the key pair requires browsers to subscribe again.
 
 On each iPhone:
 1. Ensure Tailscale is connected.
@@ -72,4 +74,4 @@ npm run build:demo
 ## CI / CD
 
 - **GitHub Pages (`.github/workflows/pages.yml`)**: Automatically builds `web/dist-demo` (mock data only, zero secrets) and deploys to GitHub Pages on pushes to `main`.
-- **Docker Hub (`.github/workflows/docker-publish.yml`)**: Runs Go + frontend tests, builds the multi-stage container, runs Trivy (failing on `HIGH`/`CRITICAL` CVEs), and pushes `<DOCKERHUB_USERNAME>/moku:latest` and `sha-<commit>`.
+- **Docker Hub (`.github/workflows/docker-publish.yml`)** runs Go and frontend tests, audits Go modules with govulncheck and npm dependencies at moderate severity or higher, then runs Trivy on the built image. Trivy blocks `MEDIUM`, `HIGH`, and `CRITICAL` findings, including unfixed ones. On `main`, the workflow pushes the scanned image as `latest` and `sha-<commit>` and prints its digest for TrueNAS.

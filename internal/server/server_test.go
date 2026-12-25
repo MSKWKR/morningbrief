@@ -175,8 +175,38 @@ func TestServerMultiUserIsolationAndAuth(t *testing.T) {
 		t.Fatalf("after subscribe: push_enabled=%v push_devices=%d, want true/1", bobAfterSub.PushEnabled, bobAfterSub.PushDevices)
 	}
 
-	// Unsubscribing the last device automatically turns push_enabled back off.
 	unsubPayload := `{"endpoint":"https://web.push.apple.com/Q123"}`
+	newP256dh, newAuthKey := makeValidPushKeys(t)
+	updatedPayload := fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/Q123","keys":{"p256dh":%q,"auth":%q}}`, newP256dh, newAuthKey)
+	for _, attempt := range []struct {
+		method, token, body string
+		status              int
+	}{
+		{http.MethodPost, "tok-alice", updatedPayload, http.StatusConflict},
+		{http.MethodDelete, "tok-alice", unsubPayload, http.StatusOK},
+		{http.MethodPost, "tok-bob", updatedPayload, http.StatusOK},
+	} {
+		req = httptest.NewRequest(attempt.method, "/api/push/subscribe", strings.NewReader(attempt.body))
+		req.Header.Set("Authorization", "Bearer "+attempt.token)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != attempt.status {
+			t.Fatalf("%s with %s = %d, want %d: %s", attempt.method, attempt.token, rec.Code, attempt.status, rec.Body.String())
+		}
+		subs, err := store.ListPushSubscriptions(ctx, "uid-b")
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("expected one device for Bob, got %d (err=%v)", len(subs), err)
+		}
+		wantKey := p256dh
+		if attempt.token == "tok-bob" {
+			wantKey = newP256dh
+		}
+		if subs[0].P256dh != wantKey {
+			t.Fatal("stored key did not match the owner's latest registration")
+		}
+	}
+
+	// Unsubscribing the last device automatically turns push_enabled back off.
 	req = httptest.NewRequest(http.MethodDelete, "/api/push/subscribe", bytes.NewBufferString(unsubPayload))
 	req.Header.Set("Authorization", "Bearer tok-bob")
 	rec = httptest.NewRecorder()
@@ -221,7 +251,7 @@ func TestServerSecurityHardening(t *testing.T) {
 		Logf:     func(string, ...any) {},
 	})
 
-	// 1. Security headers + conditional HSTS + no-store on authenticated API.
+	// 1. Security headers and no-store on authenticated API.
 	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	req.Header.Set("Authorization", "Bearer tok-alice")
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -236,8 +266,8 @@ func TestServerSecurityHardening(t *testing.T) {
 	if rec.Header().Get("Permissions-Policy") == "" {
 		t.Fatal("missing Permissions-Policy header")
 	}
-	if rec.Header().Get("Strict-Transport-Security") == "" {
-		t.Fatal("missing HSTS header on HTTPS request")
+	if rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatal("sent HSTS for an untrusted forwarded HTTPS header")
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-store" {
 		t.Fatalf("Cache-Control = %q, want private, no-store", cc)
@@ -358,5 +388,27 @@ func TestServerSecurityHardening(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("post-cooldown push test = %d, want 400", rec.Code)
+	}
+}
+
+func TestHSTSOnTLSOrTrustedProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name, url, forwardedProto string
+		trust, want               bool
+	}{
+		{name: "direct TLS", url: "https://example.com/health", want: true},
+		{name: "trusted proxy", url: "/health", forwardedProto: "https", trust: true, want: true},
+		{name: "proxy forwards HTTP", url: "/health", forwardedProto: "http", trust: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := New(Config{TrustForwardedProto: tc.trust})
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			req.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if got := rec.Header().Get("Strict-Transport-Security"); (got != "") != tc.want {
+				t.Fatalf("HSTS = %q, expected present = %v", got, tc.want)
+			}
+		})
 	}
 }

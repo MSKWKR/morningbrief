@@ -134,7 +134,7 @@ func (s *Scheduler) sendDueNotifications(ctx context.Context, today, hhmm string
 			}, payload)
 			cancel()
 			if errors.Is(err, push.ErrSubscriptionGone) {
-				_ = s.Store.DeletePushSubscriptionByEndpoint(ctx, sub.Endpoint)
+				_ = s.Store.DeleteExpiredPushSubscription(ctx, sub)
 				logf("scheduler: removed expired push subscription for %s", u.UID)
 				continue
 			}

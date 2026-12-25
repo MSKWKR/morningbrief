@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -29,15 +29,19 @@ jobs:
             zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git /repo --redact --exit-code 1
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27'
       - run: go vet ./...
       - run: go test ./...
+      - name: Audit Go modules
+        env:
+          CGO_ENABLED: '0'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C cmd/moku -scan module
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install frontend dependencies
@@ -56,12 +60,14 @@ jobs:
         working-directory: web
         run: npm run build:demo
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver-opts: image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # Build locally first and export as a tarball so Trivy scans the exact
       # artifact that the isolated publish job will push.
       - name: Build image for scanning
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: false
@@ -76,34 +82,19 @@ jobs:
           docker save moku:scan -o moku-image.tar
           sha256sum moku-image.tar image-id.txt > moku-image.sha256
 
-      # Always produce a human-readable report using the vendored template before the gate below can stop the job.
-      - name: Generate vulnerability report (HTML)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: image
-          input: moku-image.tar
-          format: template
-          template: '@deploy/trivy-html.tpl'
-          output: trivy-report.html
+      - name: Scan image and gate MEDIUM or higher findings
+        run: ./deploy/scan.sh moku-image.tar
 
       - name: Upload vulnerability report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-report
           path: trivy-report.html
 
-      - name: Fail build on HIGH/CRITICAL vulnerabilities
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: image
-          input: moku-image.tar
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-
       - name: Upload scanned image artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scanned-image
           retention-days: 1
@@ -120,7 +111,7 @@ jobs:
       contents: read
     steps:
       - name: Download scanned image artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: scanned-image
 
@@ -133,7 +124,7 @@ jobs:
           test "$loaded_id" = "$expected_id"
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -142,7 +133,13 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          docker tag moku:scan "${DOCKERHUB_USERNAME}/moku:latest"
-          docker tag moku:scan "${DOCKERHUB_USERNAME}/moku:sha-${GITHUB_SHA}"
-          docker push "${DOCKERHUB_USERNAME}/moku:latest"
-          docker push "${DOCKERHUB_USERNAME}/moku:sha-${GITHUB_SHA}"
+          latest="${DOCKERHUB_USERNAME}/moku:latest"
+          release="${DOCKERHUB_USERNAME}/moku:sha-${GITHUB_SHA}"
+          docker tag moku:scan "$release"
+          push_output="$(docker push "$release")"
+          printf '%s\n' "$push_output"
+          digest="$(printf '%s\n' "$push_output" | sed -nE 's/^.* digest: (sha256:[0-9a-f]{64}) size: [0-9]+.*$/\1/p')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker tag moku:scan "$latest"
+          docker push "$latest"
+          printf '### TrueNAS image\n\n`%s@%s`\n' "$release" "$digest" >> "$GITHUB_STEP_SUMMARY"
