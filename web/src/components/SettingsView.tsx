@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { TopicSettings } from './TopicSettings'
+import { SettingsSwitch } from './SettingsSwitch'
 import { applyAppearance, settingsFor } from '../preferences'
 import { useEffect, useState } from 'react'
 import { IS_DEMO } from '../api'
@@ -213,18 +214,15 @@ export function SettingsView({
 
       <section className="settings-group">
         <h2>{s.secWeather}</h2>
-        <label className="toggle-row">
-          <span>{s.weatherToggle}</span>
-          <input
-            type="checkbox"
-            checked={draft.weather_enabled}
-            onChange={(e) => setDraft({
-              ...draft,
-              weather_enabled: e.target.checked,
-              weather_places: draft.weather_places.length ? draft.weather_places : [{ city: '臺北市', district: '內湖區' }],
-            })}
-          />
-        </label>
+        <SettingsSwitch
+          label={s.weatherToggle}
+          checked={draft.weather_enabled}
+          onChange={(enabled) => setDraft((current) => ({
+            ...current,
+            weather_enabled: enabled,
+            weather_places: current.weather_places.length ? current.weather_places : [{ city: '臺北市', district: '內湖區' }],
+          }))}
+        />
 
         {draft.weather_enabled && (
           <div style={{ marginTop: '0.7rem' }}>
@@ -310,14 +308,11 @@ export function SettingsView({
 
         {pushSupported && !needsIOSHomeScreen && (deviceSubscribed || profile.push_devices > 0) && (
           <>
-            <label className="toggle-row">
-              <span>{s.pushToggle}</span>
-              <input
-                type="checkbox"
-                checked={draft.push_enabled}
-                onChange={(e) => setDraft({ ...draft, push_enabled: e.target.checked })}
-              />
-            </label>
+            <SettingsSwitch
+              label={s.pushToggle}
+              checked={draft.push_enabled}
+              onChange={(enabled) => setDraft((current) => ({ ...current, push_enabled: enabled }))}
+            />
 
             {draft.push_enabled ? (
               <div className="field" style={{ marginTop: '0.6rem' }}>

@@ -269,28 +269,29 @@ input[type=checkbox] {
   height: 1.45rem;
   flex: none;
 }
-.toggle-row input {
+.fluid-switch { position: relative; flex: none; }
+.fluid-switch input[type=checkbox] {
   appearance: none;
-  width: 3.2rem;
+  display: block;
+  width: 3.34rem;
   height: 1.9rem;
   border-radius: 2rem;
   background: var(--muted);
-  padding: .23rem;
-  transition: background-color 240ms cubic-bezier(.14, .45, .86, .55);
+  padding: 0;
+  transition: background-color 200ms ease-out;
 }
-.toggle-row input::before {
-  content: '';
-  display: block;
-  width: 1.44rem;
+.fluid-switch input:checked { background: var(--blue); }
+.fluid-switch svg {
+  position: absolute;
+  inset: .23rem;
+  width: 2.88rem;
   height: 1.44rem;
-  background: var(--paper);
-  border-radius: 50%;
-  transition: transform 240ms cubic-bezier(.14, .45, .86, .55);
+  fill: var(--paper);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / .18));
+  pointer-events: none;
 }
-.toggle-row input:checked { background: var(--blue); }
-.toggle-row input:checked::before { transform: translateX(1.3rem); }
 @media (prefers-reduced-motion: reduce) {
-  .toggle-row input, .toggle-row input::before, .topic-row { transition: none !important; }
+  .fluid-switch input, .topic-row { transition: none !important; }
 }
 .save-bar {
   position: sticky;
