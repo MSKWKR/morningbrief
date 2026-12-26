@@ -552,11 +552,11 @@ func (s *Store) UpsertArticle(ctx context.Context, a Article) (int64, error) {
 	return id, err
 }
 
-// HasSummary reports whether a cached summary exists for (articleID, lang).
+// HasSummary reports whether a completed summary exists for (articleID, lang).
 func (s *Store) HasSummary(ctx context.Context, articleID int64, lang string) (bool, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM article_summaries WHERE article_id = ? AND lang = ?`,
+		SELECT COUNT(*) FROM article_summaries WHERE article_id = ? AND lang = ? AND status = 'ok'`,
 		articleID, lang).Scan(&n)
 	return n > 0, err
 }

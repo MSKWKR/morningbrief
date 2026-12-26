@@ -1,4 +1,6 @@
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { TopicSettings } from './TopicSettings'
+import { SettingsSwitch } from './SettingsSwitch'
 import { applyAppearance, settingsFor } from '../preferences'
 import { useEffect, useState } from 'react'
 import { IS_DEMO } from '../api'
@@ -59,10 +61,12 @@ export function SettingsView({
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(settingsFor(profile))
 
+  const { theme, text_size } = draft
+  const { theme: savedTheme, text_size: savedSize } = profile
   useEffect(() => {
-    applyAppearance(draft)
-    return () => applyAppearance(profile)
-  }, [draft, profile])
+    applyAppearance({ theme, text_size })
+    return () => applyAppearance({ theme: savedTheme, text_size: savedSize })
+  }, [theme, text_size, savedTheme, savedSize])
 
   const handleSave = async () => {
     setSaving(true)
@@ -98,32 +102,6 @@ export function SettingsView({
       weather_places: draft.weather_places.filter((_, i) => i !== index),
     })
   }
-
-  const toggleTopic = (id: string) => {
-    if (draft.topics.includes(id)) {
-      setDraft({ ...draft, topics: draft.topics.filter((x) => x !== id) })
-    } else {
-      setDraft({ ...draft, topics: [...draft.topics, id] })
-    }
-  }
-
-  const moveTopic = (id: string, dir: -1 | 1) => {
-    const idx = draft.topics.indexOf(id)
-    const target = idx + dir
-    if (idx < 0 || target < 0 || target >= draft.topics.length) return
-    const next = [...draft.topics]
-    const [moved] = next.splice(idx, 1)
-    next.splice(target, 0, moved)
-    setDraft({ ...draft, topics: next })
-  }
-
-  // Show subscribed topics first in their user-defined order, followed by unsubscribed catalog topics.
-  const orderedCatalog = [
-    ...draft.topics
-      .map((id) => config.topics.find((c) => c.id === id))
-      .filter((c): c is NonNullable<typeof c> => Boolean(c)),
-    ...config.topics.filter((c) => !draft.topics.includes(c.id)),
-  ]
 
   const needsIOSHomeScreen = !IS_DEMO && isIOS() && !isStandalone()
   const pushSupported = IS_DEMO || isPushSupported()
@@ -236,18 +214,15 @@ export function SettingsView({
 
       <section className="settings-group">
         <h2>{s.secWeather}</h2>
-        <label className="toggle-row">
-          <span>{s.weatherToggle}</span>
-          <input
-            type="checkbox"
-            checked={draft.weather_enabled}
-            onChange={(e) => setDraft({
-              ...draft,
-              weather_enabled: e.target.checked,
-              weather_places: draft.weather_places.length ? draft.weather_places : [{ city: '臺北市', district: '內湖區' }],
-            })}
-          />
-        </label>
+        <SettingsSwitch
+          label={s.weatherToggle}
+          checked={draft.weather_enabled}
+          onChange={(enabled) => setDraft((current) => ({
+            ...current,
+            weather_enabled: enabled,
+            weather_places: current.weather_places.length ? current.weather_places : [{ city: '臺北市', district: '內湖區' }],
+          }))}
+        />
 
         {draft.weather_enabled && (
           <div style={{ marginTop: '0.7rem' }}>
@@ -300,57 +275,12 @@ export function SettingsView({
         )}
       </section>
 
-      <section className="settings-group">
-        <h2>{s.secTopics}</h2>
-        <p style={{ margin: '0 0 0.75rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
-          {s.topicsNote}
-        </p>
-        {orderedCatalog.map((topic) => {
-          const checked = draft.topics.includes(topic.id)
-          const idx = draft.topics.indexOf(topic.id)
-          return (
-            <div className="topic-row" key={topic.id}>
-              <label className="topic-check">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggleTopic(topic.id)}
-                />
-                <span>
-                  <span className="topic-row-name">
-                    {draft.lang === 'zh-TW' ? topic.name_zh : topic.name_en}
-                  </span>
-                  <span className="topic-row-desc">
-                    {draft.lang === 'zh-TW' ? topic.desc_zh : topic.desc_en}
-                  </span>
-                </span>
-              </label>
-              {checked && (
-                <div className="reorder-btns">
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    disabled={idx <= 0}
-                    onClick={() => moveTopic(topic.id, -1)}
-                    aria-label={s.moveUp}
-                  >
-                    <ChevronUp />
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    disabled={idx >= draft.topics.length - 1}
-                    onClick={() => moveTopic(topic.id, 1)}
-                    aria-label={s.moveDown}
-                  >
-                    <ChevronDown />
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </section>
+      <TopicSettings
+        catalog={config.topics}
+        lang={draft.lang}
+        selected={draft.topics}
+        onChange={(topics) => setDraft((current) => ({ ...current, topics }))}
+      />
 
       <section className="settings-group">
         <h2>{s.secNotifications}</h2>
@@ -378,14 +308,11 @@ export function SettingsView({
 
         {pushSupported && !needsIOSHomeScreen && (deviceSubscribed || profile.push_devices > 0) && (
           <>
-            <label className="toggle-row">
-              <span>{s.pushToggle}</span>
-              <input
-                type="checkbox"
-                checked={draft.push_enabled}
-                onChange={(e) => setDraft({ ...draft, push_enabled: e.target.checked })}
-              />
-            </label>
+            <SettingsSwitch
+              label={s.pushToggle}
+              checked={draft.push_enabled}
+              onChange={(enabled) => setDraft((current) => ({ ...current, push_enabled: enabled }))}
+            />
 
             {draft.push_enabled ? (
               <div className="field" style={{ marginTop: '0.6rem' }}>

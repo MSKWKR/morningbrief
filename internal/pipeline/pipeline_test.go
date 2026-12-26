@@ -46,11 +46,13 @@ func (s stubHN) Item(_ context.Context, id int) (hn.Item, error) {
 }
 
 type stubSummarizer struct {
-	calls []string
+	calls  []string
+	bodies []string
 }
 
-func (s *stubSummarizer) SummarizeForLang(_ context.Context, title, _ string, lang string) (summarize.LocalizedResult, error) {
+func (s *stubSummarizer) SummarizeForLang(_ context.Context, title, body, lang string) (summarize.LocalizedResult, error) {
 	s.calls = append(s.calls, lang+":"+title)
+	s.bodies = append(s.bodies, body)
 	if lang == "zh-TW" {
 		return summarize.LocalizedResult{Title: "翻譯：" + title, Summary: "繁體中文摘要。"}, nil
 	}
@@ -155,5 +157,59 @@ func TestFetchHNSanitizesTitles(t *testing.T) {
 	}
 	if got := arts[0].Title; got != "Show HN: scriptalert(1)/script New Tool" {
 		t.Fatalf("unsanitized HN title: %q", got)
+	}
+}
+
+func TestBusinessHeadlineReplacesUntranslatedFallback(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open(filepath.Join(t.TempDir(), "moku.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	user, err := store.EnsureUser(ctx, "reader", "reader@example.com", "Reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.UpdateSettings(ctx, user.UID, db.SettingsUpdate{
+		Lang: "zh-TW", TextSize: 1, Theme: "auto", BriefLength: "standard",
+		PushTime: "07:00", Topics: []string{"business"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 25, 6, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	article := db.Article{
+		BriefDate: "2026-12-25", TopicID: "business", SourceName: "BBC Business",
+		Title: "Central bank leaves rates unchanged", URL: "https://www.bbc.com/news/business/1001",
+		Excerpt: "The central bank left interest rates unchanged.", PublishedAt: now.Add(-time.Hour),
+	}
+	id, err := store.UpsertArticle(ctx, article)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSummary(ctx, id, "zh-TW", article.Title, article.Excerpt, "excerpt"); err != nil {
+		t.Fatal(err)
+	}
+	feed := fmt.Sprintf(`<rss version="2.0"><channel><item><title>%s</title>
+<link>%s</link><pubDate>%s</pubDate></item></channel></rss>`,
+		article.Title, article.URL, article.PublishedAt.Format(time.RFC1123Z))
+	sum := &stubSummarizer{}
+	runner := &Runner{
+		Store: store,
+		Fetcher: &stubFetcher{docs: map[string][]byte{
+			"https://feeds.bbci.co.uk/news/business/rss.xml": []byte(feed),
+		}},
+		Summarizer: sum, Pause: time.Millisecond, HaikuDailyLimit: 1,
+		Logf: func(string, ...any) {},
+	}
+	result, err := runner.RunDaily(ctx, now)
+	if err != nil || result.Summaries != 1 || len(sum.bodies) != 1 || sum.bodies[0] != "" {
+		t.Fatalf("expected one translation of the headline, got %+v, calls=%v, err=%v", result, sum.calls, err)
+	}
+	got, err := store.GetLocalizedArticle(ctx, id, "zh-TW")
+	if err != nil || got.Title == article.Title || got.Summary != "繁體中文摘要。" {
+		t.Fatalf("expected the new translation, got %+v, err=%v", got, err)
 	}
 }

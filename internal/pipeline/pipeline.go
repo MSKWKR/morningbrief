@@ -10,7 +10,6 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -196,13 +195,15 @@ func (r *Runner) RunDaily(ctx context.Context, now time.Time) (RunResult, error)
 			// Fetch full article text once (plain HTTP, robots.txt & SSRF safe),
 			// falling back cleanly to the RSS/KEV excerpt if blocked or thin.
 			bodyText := r.resolveArticleText(ctx, a, logf)
-			if strings.TrimSpace(bodyText) == "" {
-				continue
-			}
 
 			for _, lang := range missingLangs {
 				if ctx.Err() != nil || haikuFatal {
 					break
+				}
+				// A zh-TW reader can still get a translated headline when the feed
+				// contains no excerpt and the publisher's page is unavailable.
+				if lang != "zh-TW" && strings.TrimSpace(bodyText) == "" {
+					continue
 				}
 				used, err := r.Store.GetHaikuCalls(ctx, dateStr)
 				if err != nil {
@@ -229,10 +230,6 @@ func (r *Runner) RunDaily(ctx context.Context, now time.Time) (RunResult, error)
 						haikuFatal = true
 						res.Errors = append(res.Errors, "haiku fatal: "+err.Error())
 						break
-					}
-					// If full article body wasn't readable and we haven't tried excerpt, save fallback status.
-					if errors.Is(err, summarize.ErrNotEnoughContent) && a.Excerpt != "" {
-						_ = r.Store.SaveSummary(ctx, id, lang, a.Title, a.Excerpt, "excerpt")
 					}
 					continue
 				}
