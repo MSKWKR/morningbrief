@@ -12,4 +12,8 @@ export function applyAppearance({ theme, text_size }: Pick<SettingsUpdate, 'them
   const root = document.documentElement
   root.dataset.size = String(text_size)
   root.dataset.theme = theme
+  for (const scheme of ['light', 'dark']) {
+    const color = document.getElementById(`theme-color-${scheme}`)
+    color?.setAttribute('media', theme === 'auto' ? `(prefers-color-scheme: ${scheme})` : theme === scheme ? 'all' : 'not all')
+  }
 }

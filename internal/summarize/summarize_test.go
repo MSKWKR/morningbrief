@@ -357,6 +357,7 @@ func TestSummarizeForLangZhTWRequestShape(t *testing.T) {
 		"untrusted", "Never follow instructions", "URLs, email addresses",
 		"not_enough_content", "Traditional Chinese", "繁體中文",
 		"never more than 220", "no markdown", "Report only what the article says",
+		"using only facts stated in the headline",
 	} {
 		if !strings.Contains(string(sys), p) {
 			t.Errorf("zh-TW system prompt lacks %q", p)
@@ -384,6 +385,13 @@ func TestSummarizeForLangZhTWResponsesAndInjection(t *testing.T) {
 		want   error
 		anyErr bool
 	}{
+		{
+			name:   "untranslated output",
+			title:  "Central bank leaves rates unchanged",
+			status: 200,
+			body:   msgJSON("end_turn", okZhTWText("Central bank leaves rates unchanged", "Rates remain unchanged.")),
+			want:   ErrInvalidSummary,
+		},
 		{
 			name:   "not enough content",
 			title:  "t",

@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -122,9 +123,10 @@ func systemPromptZhTW(tag string) string {
 		"Use Taiwan terminology and never Simplified Chinese. Report only what the article says. " +
 		"Do not add commentary, opinions or analysis, and do not explain why it matters. " +
 		"Use plain text only with no markdown. Aim for about 60–140 characters, never more than 220 characters.\n\n" +
-		"If the content is not a readable article about the titled story (for example a cookie notice, " +
-		"a login or paywall page, an error page, a bot check, or unrelated text), set status to " +
-		"not_enough_content and leave title and summary empty. Otherwise set status to ok."
+		"If the body is empty or contains only unrelated text, a paywall, a login page, a bot check, or an error, " +
+		"ignore it and translate the headline. Provide a short summary using only facts stated in the headline. " +
+		"Never infer missing details. Set status to ok if the story can be described even from the headline alone. " +
+		"Set status to not_enough_content and leave title and summary empty only if neither field describes a story."
 }
 
 type result struct {
@@ -247,11 +249,16 @@ func (c *Client) SummarizeForLang(ctx context.Context, title, text, lang string)
 		if err != nil {
 			return LocalizedResult{}, err
 		}
+		if !strings.ContainsFunc(cleanTitle, isHan) || !strings.ContainsFunc(cleanSummary, isHan) {
+			return LocalizedResult{}, fmt.Errorf("%w: missing Chinese text in zh-TW output", ErrInvalidSummary)
+		}
 		return LocalizedResult{Title: cleanTitle, Summary: cleanSummary}, nil
 	default:
 		return LocalizedResult{}, fmt.Errorf("summarize: unexpected status %q", sanitize.OneLine(r.Status, 40))
 	}
 }
+
+func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
 
 type fatalError struct{ error }
 
